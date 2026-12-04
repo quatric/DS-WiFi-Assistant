@@ -14,7 +14,10 @@
 #include <fat.h>
 #include <wiiuse/wpad.h>
 #include <ogc/lwp_watchdog.h>
+#include <ogc/machine/processor.h>
 #include "wd.h"
+
+bool disable_ahbprot(void);  /* source/ahbprot.c */
 
 #define WEP_KEY "abcde"   /* WEP40: 5 characters */
 #define STACK 0x8000
@@ -300,13 +303,41 @@ static u8 *wl_call(s32 fd, u16 cmd, const void *par, int parlen, int replen)
     return r < 0 ? NULL : rep;
 }
 
+/* IOS58's WD passes a received data frame (MA-DATA.Indicate) up only in mode 3: after "cmp mode, #3" it
+ * has "beq" to its data handler (0x13eb1338 in its ELF). Turning that into "b" sends the frames to the
+ * app's WD_ReceiveFrame in mode 0 too. Writing IOS memory needs AHBPROT off (meta.xml's ahb_access, or
+ * Aeplet's /dev/sha exploit in ahbprot.c when started another way) and MEM2 protection lifted. The code
+ * is found by its instructions in IOS's part of MEM2, not by address, and only that word is changed. */
+static vu32 *wd_check;
+static int patch_wd(int on)
+{
+    static const u32 sig[] = { 0xe35c0d06, 0x1affffd0, 0xebfffb45, 0xe5903000, 0xe3530003, 0x0a000224 };
+    const u32 orig = sig[5], patched = 0xea000224;
+    if (read32(0x0d800064) != 0xFFFFFFFF && !disable_ahbprot()) { say("  AHBPROT is on and couldn't be turned off: can't patch WD\n"); return 0; }
+    u16 prot = read16(0x0d8b420a);
+    write16(0x0d8b420a, 0);  /* MEM2 protection off */
+    if (!wd_check) {
+        say("  MEM2 protection %04x -> %04x; at 0x13eb1338: %08x\n", prot, read16(0x0d8b420a), (unsigned)*(vu32 *)0xD3EB1338);
+        for (vu32 *w = (vu32 *)0xD3400000; w < (vu32 *)0xD4000000 - 6 && !wd_check; w++)
+            if (w[0] == sig[0] && w[1] == sig[1] && w[2] == sig[2] && w[3] == sig[3] && w[4] == sig[4]
+                && (w[5] == orig || w[5] == patched)) wd_check = w + 5;
+        if (!wd_check) { say("  WD's data check not found in 0x13400000-0x14000000: can't patch\n"); return 0; }
+        say("  WD's data check found at %08x\n", (unsigned)((u32)wd_check & 0x1fffffff));
+    }
+    u32 want = on ? patched : orig;
+    if (*wd_check != want) *wd_check = want;
+    say("  WD data check %s: now %08x\n", on ? "patched" : "restored", (unsigned)*wd_check);
+    return *wd_check == want;
+}
+
 /* WD's DS host mode sends beacons with no network name (beacon frame type 1). Set the chip up by hand
  * instead, with beacon frame type 0 and a real name, and stay on the air for a capture or a DS search.
  * In mode 0 WD drops data frames from a DS (it only passes them up in mode 3), so this can show a named
  * network at best; it can't carry a DS's traffic yet. */
 static void wl_test(int secs)
 {
-    s32 fd = IOS_Open("/dev/net/wd/command", 0x10000);  /* mode 0 */
+    int patched = patch_wd(1);
+    s32 fd = WD_Init(0);  /* mode 0 */
     if (fd < 0) { say("  open in mode 0 failed (%d)\n", (int)fd); return; }
     u8 *r;
     if ((r = wl_call(fd, 0x0306, NULL, 0, 134))) hex("  version: ", r, 134);
@@ -337,6 +368,7 @@ static void wl_test(int secs)
     /* Start.request: SSID length, SSID[32], beacon period, DTIM, channel, basic rates, rates, game info
      * length, game info. Tried in order until one is accepted. */
     struct { const char *what; u16 len, dtim, gameinfo, type; } v[] = {
+        { "E: 9-byte name, DTIM 2, no game info (no Nintendo element, so the DS lists it?)", 9, 2, 0, 0 },
         { "C: 9-byte name, DTIM 2, 16 bytes game info", 9, 2, 16, 0 },
         { "B: as WD (32-byte name field, DTIM 2, 16 bytes game info)", 32, 2, 16, 0 },  /* on air in 0.5.1 */
         { "A: 9-byte name, DTIM 1, no game info", 9, 1, 0, 0 },  /* result 4 in 0.5.0 and 0.5.1 */
@@ -358,11 +390,17 @@ static void wl_test(int secs)
     if ((r = wl_call(fd, 0x0289, NULL, 0, 8))) hex("  beacon frame type now: ", r, 8);
     say("  ON AIR at %u ms as DS-Online on channel %d for %d s: look for it on the DS now\n",
         (unsigned)ticks_to_millisecs(gettime()), chan, secs);
+    running = 1;
+    lwp_t rt;
+    if (secs) LWP_CreateThread(&rt, recv_main, NULL, recv_stack, STACK, 0x50);
     sleep(secs);
+    running = 0;
+    say("  %d frames from clients (WD %s)\n", frames, patched ? "patched" : "not patched");
     wl_call(fd, 0x0302, NULL, 0, 6);   /* DEV Idle */
     wl_call(fd, 0x0000, &zero, 2, 6);  /* MLME Reset */
     say("  off at %u ms\n", (unsigned)ticks_to_millisecs(gettime()));
-    IOS_Close(fd);
+    WD_Deinit();  /* also ends a pending WD_ReceiveFrame */
+    if (patched) patch_wd(0);
 }
 
 int main(int argc, char **argv)

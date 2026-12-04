@@ -4,5 +4,6 @@
     <coder>quatric</coder>
     <version>@VERSION@</version>
     <short_description>Can this Wii be a Wi-Fi hotspot for a DS?</short_description>
+    <ahb_access/>
     <long_description>A test for DS-WiFi-Assistant. It puts the Wii's wireless chip in DS mode as a WEP or open network, checks that the Internet still works through a USB LAN adapter, and shows what a Nintendo DS does when it searches for and joins that network. Everything is saved to ds-wifi-probe.txt on the SD card.</long_description>
 </app>

@@ -77,7 +77,16 @@ A DS joins it (probe 0.5.2, 2-minute run): its access point search got probe res
 it authenticated (open system), was associated by the chip itself (AID 1, successful), then sent DHCP
 requests. Nothing answered them, because WD drops data frames in mode 0.
 
-Still open: getting the DS's data frames to the app (see mode 3 above) and sending replies back
+The DS doesn't list `DS-Online` in its access point search, though it receives and acknowledges the
+Wii's probe responses. The join above came from a connection already saved as `DS-Online`. Suspect:
+the Nintendo vendor element in the beacon, which WL adds from the start command's game info; a start
+without game info is refused (result 4).
+
+Probe 0.6 patches WD in memory so data frames reach `WD_ReceiveFrame` in mode 0 (one instruction,
+found by searching IOS's part of MEM2, restored afterwards). This needs AHBPROT off: `ahb_access` in
+meta.xml, or `source/ahbprot.c` (Aeplet's /dev/sha exploit, MIT). On IOS58 the patch applies.
+
+Still open: whether the DS's data frames now reach the app (see mode 3 above) and sending replies back
 (`0x0100` MA-Data.Request, which `CallWL` should be able to send).
 
 ## Test options (for wiiload)
