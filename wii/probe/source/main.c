@@ -43,9 +43,11 @@ static void say(const char *fmt, ...)
 
 static void hex(const char *label, const u8 *p, int n)
 {
-    say("%s", label);
-    for (int i = 0; i < n; i++) say("%02x%s", p[i], (i & 15) == 15 && i + 1 < n ? "\n   " : " ");
-    say("\n");
+    char line[512];
+    int k = snprintf(line, sizeof line, "%s", label);
+    for (int i = 0; i < n && k < (int)sizeof line - 8; i++)
+        k += snprintf(line + k, sizeof line - k, "%02x%s", p[i], (i & 15) == 15 && i + 1 < n ? "\n   " : " ");
+    say("%s\n", line);
 }
 
 static u32 buttons(void)
@@ -308,19 +310,50 @@ static void wl_test(int secs)
     if (fd < 0) { say("  open in mode 0 failed (%d)\n", (int)fd); return; }
     u8 *r;
     if ((r = wl_call(fd, 0x0306, NULL, 0, 134))) hex("  version: ", r, 134);
-    if ((r = wl_call(fd, 0x0281, NULL, 0, 12))) hex("  MAC: ", r, 12);
+    u8 mac[6] = { 0 };
+    if ((r = wl_call(fd, 0x0281, NULL, 0, 12))) { hex("  MAC: ", r, 12); memcpy(mac, r + 6, 6); }
     if ((r = wl_call(fd, 0x0280, NULL, 0, 72))) hex("  all parameters: ", r, 72);
-    u16 one = 1, zero = 0;
-    wl_call(fd, 0x0204, &one, 2, 6);   /* operation mode 1: DS host, as WD uses */
-    wl_call(fd, 0x0209, &zero, 2, 6);  /* beacon frame type 0 (WD uses 1) */
-    wl_call(fd, 0x020a, &one, 2, 6);   /* answer probe requests */
-    wl_call(fd, 0x0206, &zero, 2, 6);  /* WEP off */
-    wl_call(fd, 0x020f, &zero, 2, 6);  /* open system authentication */
-    wl_call(fd, 0x0303, NULL, 0, 6);   /* DEV Class1, as WD does before starting */
-    struct { u16 len; char ssid[32]; u16 period, dtim, channel, basic, rates, gameinfo; } st =
-        { 9, "DS-Online", 100, 1, chan, 3, 3, 0 };  /* rates: 1 and 2 Mbit/s, what a DS uses */
-    _Static_assert(sizeof st == 46, "Start.request parameters are 46 bytes in WD");
-    wl_call(fd, 0x0009, &st, sizeof st, 6);  /* MLME Start.request */
+    u16 zero = 0;
+    u16 setup[][4] = {  /* command, parameter count, parameters: WD's host setup, with a name instead of the DS IDs */
+        { 0x0302, 0 },             /* DEV Idle */
+        { 0x0204, 1, 1 },          /* operation mode 1: DS host */
+        { 0x0205, 2, 3, 1 },       /* rate, as WD */
+        { 0x0202, 2, 7, 4 },       /* retry limits, as WD */
+        { 0x020e, 1, 1 },          /* short preamble, as WD */
+        { 0x0209, 1, 0 },          /* beacon frame type 0 (WD uses 1, whose beacons have no name) */
+        { 0x020a, 1, 1 },          /* answer probe requests */
+        { 0x020c, 1, 0xff00 },     /* active zone, as WD */
+        { 0x0212, 1, 4 },          /* up to 4 clients */
+        { 0x0206, 1, 0 },          /* WEP off */
+        { 0x020f, 1, 0 },          /* open system authentication */
+        { 0x0303, 0 },             /* DEV Class1 */
+        { 0x0216, 1, 0 },          /* interference mode off, as WD */
+    };
+    wl_call(fd, 0x0201, mac, 6, 6);  /* MAC address back as read, as WD sets it first */
+    u8 mask[32] = { 0 };  /* SSID mask: compare the whole name (WD compares only the 8 bytes of DS IDs) */
+    wl_call(fd, 0x020d, mask, sizeof mask, 6);
+    for (unsigned i = 0; i < sizeof setup / sizeof *setup; i++)
+        wl_call(fd, setup[i][0], &setup[i][2], setup[i][1] * 2, 6);
+    /* Start.request: SSID length, SSID[32], beacon period, DTIM, channel, basic rates, rates, game info
+     * length, game info. Tried in order until one is accepted. */
+    struct { const char *what; u16 len, dtim, gameinfo, type; } v[] = {
+        { "C: 9-byte name, DTIM 2, 16 bytes game info", 9, 2, 16, 0 },
+        { "B: as WD (32-byte name field, DTIM 2, 16 bytes game info)", 32, 2, 16, 0 },  /* on air in 0.5.1 */
+        { "A: 9-byte name, DTIM 1, no game info", 9, 1, 0, 0 },  /* result 4 in 0.5.0 and 0.5.1 */
+        { "D: as B with WD's beacon frame type 1", 32, 2, 16, 1 },
+    };
+    int ok = -1;
+    for (unsigned i = 0; i < sizeof v / sizeof *v && ok < 0; i++) {
+        say("  start %s\n", v[i].what);
+        wl_call(fd, 0x0209, &v[i].type, 2, 6);
+        u8 p[62] = { 0 };
+        p[1] = v[i].len;
+        memcpy(p + 2, "DS-Online", 9);
+        u16 tail[] = { 100, v[i].dtim, chan, 3, 3, v[i].gameinfo };  /* rates: 1 and 2 Mbit/s */
+        memcpy(p + 34, tail, sizeof tail);
+        if ((r = wl_call(fd, 0x0009, p, 46 + v[i].gameinfo, 6)) && !r[4] && !r[5]) ok = i;
+    }
+    if (ok < 0) { say("  no start variant was accepted\n"); secs = 0; }
     if ((r = wl_call(fd, 0x02c1, NULL, 0, 40))) hex("  SSID now: ", r, 40);
     if ((r = wl_call(fd, 0x0289, NULL, 0, 8))) hex("  beacon frame type now: ", r, 8);
     say("  ON AIR at %u ms as DS-Online on channel %d for %d s: look for it on the DS now\n",

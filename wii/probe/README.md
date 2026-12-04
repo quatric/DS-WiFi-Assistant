@@ -62,8 +62,18 @@ So the Wii's stock wireless driver can't be a WFC network by the normal route.
 - `WD_CallWL` (`0x100c`) is a raw pass-through to `/dev/wl0`, but WD only allows it while it's open in
   **mode 0**. (Libraries that call `0x100b` "MeasureChannel" are right; that one is a channel measurement.)
 - WD only passes a received data frame (`MA-DATA.Indicate`) up to the app in **mode 3** (station). In
-  mode 0 it drops them. So even if `wl` below puts a named network on the air, a DS's traffic can't reach
-  the app without patching WD (possible from a homebrew app with AHBPROT access, not tried yet).
+  mode 0 it drops them, so a DS's traffic can't reach the app yet without patching WD (possible from a
+  homebrew app with AHBPROT access, not tried yet).
+
+## Named access point: works (probe 0.5.1, channel 1)
+
+Through `WD_CallWL` in mode 0 the chip accepts every setting (result 0), and with beacon frame type 0
+and WD's own start values it goes on the air as an ordinary open access point. A Mac in monitor mode saw
+about 8 beacons a second: SSID `DS-Online`, ESS, short preamble, 1 and 2 Mbit/s, channel 1, plus
+Nintendo's vendor element. Start with no game info and DTIM 1 is refused (result 4). With a 32-byte
+name field the SSID goes out padded with zeros, so the probe now tries a 9-byte name first.
+
+Still open: whether a DS lists and joins it, and getting its data frames to the app (see mode 3 above).
 
 ## Test options (for wiiload)
 
