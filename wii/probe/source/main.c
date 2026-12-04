@@ -23,8 +23,9 @@ bool disable_ahbprot(void);  /* source/ahbprot.c */
 #define STACK 0x8000
 
 static FILE *logf;
-static int chan = 1;
-static int nopatch, notx;  /* nopatch: leave WD as it is; notx: send no test frames (both to compare) */  /* a channel WD allows for DS mode; PictoChat's room A is on 1 */
+static int chan = 1;  /* a channel WD allows for DS mode; PictoChat's room A is on 1 */
+static int op = 5;  /* op=N: chip operation mode in wl; 5 sends plain access point beacons, 1 (WD's) adds Nintendo's DS tag */
+static int nopatch = 1, notx;  /* patch: patch WD's data check (not needed in mode 0); notx: send no test frames */
 static s32 udp = -1;  /* log=IP:PORT also sends every line there over UDP, for runs started with wiiload */
 static struct sockaddr_in logto;
 static mutex_t io_lock = LWP_MUTEX_NULL;  /* libogc's network calls aren't safe from two threads at once */
@@ -122,6 +123,24 @@ static void *recv_main(void *arg)
         if (frames <= 30) {  /* the first ones are what matter; don't flood the screen */
             say("FRAME #%d, %d bytes\n", frames, (int)len);
             hex("   ", recv_buf, len < 64 ? len : 64);
+        }
+    }
+    return arg;
+}
+
+/* In mode 0 WD passes everything the chip reports (indications, data frames included) whole to
+ * RecvNotification (0x8001), not to RecvFrame. Log what arrives. */
+static void *ind_main(void *arg)
+{
+    while (running) {
+        s32 r = WD_RecvNotification(recv_buf, sizeof recv_buf);
+        if (!running) break;
+        if (r < 0) { usleep(1000); continue; }
+        if (recv_buf[12] == 0x00 && recv_buf[13] == 0x8c) continue;  /* one per beacon sent */
+        frames++;
+        if (frames <= 60) {
+            say("FRAME #%d (indication %02x%02x), ioctl %d\n", frames, recv_buf[12], recv_buf[13], (int)r);
+            hex("   ", recv_buf, 96);
         }
     }
     return arg;
@@ -331,6 +350,31 @@ static int patch_wd(int on)
     return *wd_check == want;
 }
 
+/* WD's host setup by hand, with a name instead of the DS IDs. */
+static void wl_setup(s32 fd, const u8 *mac, u16 op, u16 type)
+{
+    u16 setup[][4] = {  /* command, parameter count, parameters: WD's host setup, with a name instead of the DS IDs */
+        { 0x0302, 0 },             /* DEV Idle */
+        { 0x0204, 1, op },         /* operation mode (WD: 1, DS host) */
+        { 0x0205, 2, 3, 1 },       /* rate, as WD */
+        { 0x0202, 2, 7, 4 },       /* retry limits, as WD */
+        { 0x020e, 1, 1 },          /* short preamble, as WD */
+        { 0x0209, 1, type },       /* beacon frame type (WD uses 1, whose beacons have no name) */
+        { 0x020a, 1, 1 },          /* answer probe requests */
+        { 0x020c, 1, 0xff00 },     /* active zone, as WD */
+        { 0x0212, 1, 4 },          /* up to 4 clients */
+        { 0x0206, 1, 0 },          /* WEP off */
+        { 0x020f, 1, 0 },          /* open system authentication */
+        { 0x0303, 0 },             /* DEV Class1 */
+        { 0x0216, 1, 0 },          /* interference mode off, as WD */
+    };
+    wl_call(fd, 0x0201, (void *)mac, 6, 6);  /* MAC address back as read, as WD sets it first */
+    u8 mask[32] = { 0 };  /* SSID mask: compare the whole name (WD compares only the 8 bytes of DS IDs) */
+    wl_call(fd, 0x020d, mask, sizeof mask, 6);
+    for (unsigned i = 0; i < sizeof setup / sizeof *setup; i++)
+        wl_call(fd, setup[i][0], &setup[i][2], setup[i][1] * 2, 6);
+}
+
 /* WD's DS host mode sends beacons with no network name (beacon frame type 1). Set the chip up by hand
  * instead, with beacon frame type 0 and a real name, and stay on the air for a capture or a DS search.
  * In mode 0 WD drops data frames from a DS (it only passes them up in mode 3), so this can show a named
@@ -346,26 +390,7 @@ static void wl_test(int secs)
     if ((r = wl_call(fd, 0x0281, NULL, 0, 12))) { hex("  MAC: ", r, 12); memcpy(mac, r + 6, 6); }
     if ((r = wl_call(fd, 0x0280, NULL, 0, 72))) hex("  all parameters: ", r, 72);
     u16 zero = 0;
-    u16 setup[][4] = {  /* command, parameter count, parameters: WD's host setup, with a name instead of the DS IDs */
-        { 0x0302, 0 },             /* DEV Idle */
-        { 0x0204, 1, 1 },          /* operation mode 1: DS host */
-        { 0x0205, 2, 3, 1 },       /* rate, as WD */
-        { 0x0202, 2, 7, 4 },       /* retry limits, as WD */
-        { 0x020e, 1, 1 },          /* short preamble, as WD */
-        { 0x0209, 1, 0 },          /* beacon frame type 0 (WD uses 1, whose beacons have no name) */
-        { 0x020a, 1, 1 },          /* answer probe requests */
-        { 0x020c, 1, 0xff00 },     /* active zone, as WD */
-        { 0x0212, 1, 4 },          /* up to 4 clients */
-        { 0x0206, 1, 0 },          /* WEP off */
-        { 0x020f, 1, 0 },          /* open system authentication */
-        { 0x0303, 0 },             /* DEV Class1 */
-        { 0x0216, 1, 0 },          /* interference mode off, as WD */
-    };
-    wl_call(fd, 0x0201, mac, 6, 6);  /* MAC address back as read, as WD sets it first */
-    u8 mask[32] = { 0 };  /* SSID mask: compare the whole name (WD compares only the 8 bytes of DS IDs) */
-    wl_call(fd, 0x020d, mask, sizeof mask, 6);
-    for (unsigned i = 0; i < sizeof setup / sizeof *setup; i++)
-        wl_call(fd, setup[i][0], &setup[i][2], setup[i][1] * 2, 6);
+    wl_setup(fd, mac, op, 0);
     /* Start.request: SSID length, SSID[32], beacon period, DTIM, channel, basic rates, rates, game info
      * length, game info. Tried in order until one is accepted. */
     struct { const char *what; u16 len, dtim, gameinfo, type; } v[] = {
@@ -388,11 +413,11 @@ static void wl_test(int secs)
     if (ok < 0) { say("  no start variant was accepted\n"); secs = 0; }
     if ((r = wl_call(fd, 0x02c1, NULL, 0, 40))) hex("  SSID now: ", r, 40);
     if ((r = wl_call(fd, 0x0289, NULL, 0, 8))) hex("  beacon frame type now: ", r, 8);
-    say("  ON AIR at %u ms as DS-Online on channel %d for %d s: look for it on the DS now\n",
-        (unsigned)ticks_to_millisecs(gettime()), chan, secs);
+    say("  ON AIR at %u ms as DS-Online on channel %d (operation mode %d) for %d s: look for it on the DS now\n",
+        (unsigned)ticks_to_millisecs(gettime()), chan, op, secs);
     running = 1;
     lwp_t rt;
-    if (secs) LWP_CreateThread(&rt, recv_main, NULL, recv_stack, STACK, 0x50);
+    if (secs) LWP_CreateThread(&rt, ind_main, NULL, recv_stack, STACK, 0x50);
     /* Once a second, send a broadcast test frame through MA-Data.Request (0x0100): a flags word (0), then
      * an Ethernet frame, which WD pads to 60 bytes. EtherType 0x88b5 is the one set aside for tests. */
     u8 eth[60] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
@@ -412,12 +437,44 @@ static void wl_test(int secs)
         sleep(1);
     }
     running = 0;
-    say("  %d frames from clients (WD %s)\n", frames, patched ? "patched" : "not patched");
+    say("  %d messages from the chip (WD %s)\n", frames, patched ? "patched" : "not patched");
     wl_call(fd, 0x0302, NULL, 0, 6);   /* DEV Idle */
     wl_call(fd, 0x0000, &zero, 2, 6);  /* MLME Reset */
     say("  off at %u ms\n", (unsigned)ticks_to_millisecs(gettime()));
     WD_Deinit();  /* also ends a pending WD_ReceiveFrame */
     if (patched) patch_wd(0);
+}
+
+/* The beacons carry Nintendo's DS tag (vendor element 00:09:bf), which may be why a DS won't use the
+ * network as an access point. Start the network with each operation mode, beacon frame type and game info
+ * length, 3 seconds each, named Tmtg (mode, type, game info length) so a capture shows which drop the tag. */
+static void wl_sweep(void)
+{
+    s32 fd = WD_Init(0);
+    if (fd < 0) { say("  open in mode 0 failed (%d)\n", (int)fd); return; }
+    u8 mac[6] = { 0 }, *r;
+    if ((r = wl_call(fd, 0x0281, NULL, 0, 12))) memcpy(mac, r + 6, 6);
+    static const u16 ops[] = { 1, 0, 2, 4, 5 }, types[] = { 0, 2, 3 }, infos[] = { 16, 8, 2, 0 };
+    for (unsigned o = 0; o < sizeof ops / 2; o++)
+        for (unsigned t = 0; t < sizeof types / 2; t++)
+            for (unsigned g = 0; g < sizeof infos / 2; g++) {
+                char name[16];
+                snprintf(name, sizeof name, "T%u%u%02u", ops[o], types[t], infos[g]);
+                wl_setup(fd, mac, ops[o], types[t]);
+                u8 p[62] = { 0 };
+                p[1] = strlen(name);
+                memcpy(p + 2, name, p[1]);
+                u16 tail[] = { 100, 2, chan, 3, 3, infos[g] };
+                memcpy(p + 34, tail, sizeof tail);
+                r = wl_call(fd, 0x0009, p, 46 + infos[g], 6);
+                say("  %s: start result %02x%02x at %u ms\n", name, r ? r[4] : 0xff, r ? r[5] : 0xff,
+                    (unsigned)ticks_to_millisecs(gettime()));
+                if (r && !r[4] && !r[5]) sleep(3);
+            }
+    u16 zero = 0;
+    wl_call(fd, 0x0302, NULL, 0, 6);
+    wl_call(fd, 0x0000, &zero, 2, 6);
+    WD_Deinit();
 }
 
 int main(int argc, char **argv)
@@ -429,7 +486,7 @@ int main(int argc, char **argv)
     argv = targs;
     argc = sizeof targs / sizeof *targs;
 #endif
-    int wep = 0, secs = 0, scripted = 0, modes = 0, sendtest = 0, wltest = 0;
+    int wep = 0, secs = 0, scripted = 0, modes = 0, sendtest = 0, wltest = 0, wlsweep = 0;
     char logip[16] = "";
     int logport = 0;
     /* from 0: wiiload sends only the arguments, with no program name in front */
@@ -440,8 +497,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "send")) sendtest = 1;
         else if (!strcmp(argv[i], "sendmodes")) sendtest = 2;
         else if (!strcmp(argv[i], "wl")) wltest = 1;
-        else if (!strcmp(argv[i], "nopatch")) nopatch = 1;
+        else if (!strcmp(argv[i], "wlsweep")) wlsweep = 1;
+        else if (!strcmp(argv[i], "patch")) nopatch = 0;
         else if (!strcmp(argv[i], "notx")) notx = 1;
+        else if (!strncmp(argv[i], "op=", 3)) op = atoi(argv[i] + 3);
         else if (!strcmp(argv[i], "open")) wep = 0;
         else if (!strncmp(argv[i], "ch=", 3)) chan = atoi(argv[i] + 3);
         else if (!strncmp(argv[i], "secs=", 5)) secs = atoi(argv[i] + 5);
@@ -506,6 +565,12 @@ int main(int argc, char **argv)
         else send_test(wep, secs ? secs : 20, DSCommunications);
         if (lock >= 0) NCD_UnlockWirelessDriver(lock);
         say("\nSend test done.\n");
+        goto out;
+    }
+    if (wlsweep) {
+        wl_sweep();
+        if (lock >= 0) NCD_UnlockWirelessDriver(lock);
+        say("\nWL test done.\n");
         goto out;
     }
     if (wltest) {

@@ -93,19 +93,30 @@ frame a second (EtherType 0x88b5), and they go out as ordinary data frames from 
 A Mac sees the network in a scan but won't join it (CoreWLAN error -3900), with or without the WD patch,
 so it can't stand in for a DS. The `nopatch` option runs `wl` without the patch, for comparison.
 
-Later runs (0.6.3, with and without the patch and test frames): the DS probes for `DS-Online` by name, the
-Wii answers with the same probe responses and beacons as in the run where it joined (byte for byte, same
-beacon timing), but the DS never authenticates and its connection test ends with 51301. No other network
-called `DS-Online` was on the air. The cause is on the DS side or in timing not yet found.
+Why the DS stopped joining: in operation mode 1 (`0x0204`, WD's DS host mode) the beacons carry
+Nintendo's DS tag (vendor element `00:09:bf`), and a DS then treats the network as DS local play, not
+as an access point (no signal bars, error 51301). Probe responses carry no tag, which is how the DS
+joined once. The `wlsweep` option starts the network with each operation mode, beacon frame type and game
+info length: **operation mode 5** with beacon frame type 0 sends plain access point beacons (name, ESS,
+no Nintendo tag); mode 4 is ad hoc (IBSS); types 2 and 3 drop the name. Start with no game info is
+refused (result 4) in every mode.
 
-Still open: whether the DS's data frames now reach the app (see mode 3 above) and sending replies back
-(`0x0100` MA-Data.Request, which `CallWL` should be able to send).
+In operation mode 5 the DS joins at once (probe 0.7): open authentication, association (AID 1), then DHCP.
+
+Receiving works (probe 0.7, no patch needed): in WD mode 0, WD hands everything the chip reports to
+**RecvNotification** (`0x8001`), whole, not to RecvFrame. The buffer holds the WL indication: 12 zero
+bytes, the indication code, its length in halfwords, then the data. Seen while a DS joins: `0086`
+(a client joined: its MAC, AID, the SSID), `0191`, `0190`, `008c` (one per beacon sent) and `0180`,
+received data: a flags word, then the Ethernet frame (destination, source, EtherType, payload), the same
+form `0x0100` sends. The DS's DHCP Discover arrived this way. So the Wii can carry a DS's traffic both ways.
+
+Next: answer DHCP, ARP and DNS, and pass the DS's traffic to the Internet through the Wii's LAN adapter.
 
 ## Test options (for wiiload)
 
 `open` / `wep`, `ch=1|7|13`, `secs=N` (quit after N seconds), `log=IP:PORT` (copy every line over UDP),
-`nopatch` (run `wl` without patching WD), `notx` (send no test frames in `wl`), `modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
-up by hand through `WD_CallWL` as an open network named `DS-Online`, for `secs` seconds, default 30). For example:
+`patch` (patch WD's data check in `wl`; not needed, see above), `op=N` (operation mode for `wl`, default 5), `wlsweep` (start the network with each mode, beacon type and game info length, 3 s each), `notx` (send no test frames in `wl`), `modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
+up by hand through `WD_CallWL` as an open network named `DS-Online` and log what the chip reports, for `secs` seconds, default 30). For example:
 `wiiload boot.dol modes wep ch=1 log=192.168.1.10:5555`
 
 ## Building
