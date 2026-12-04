@@ -11,6 +11,18 @@ permissions:
   contents: write
 
 jobs:
+  wii-probe:
+    runs-on: ubuntu-latest
+    container: ghcr.io/extremscorner/libogc2:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Wii probe
+        run: make -C wii/probe app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DS-WiFi-Probe-Wii
+          path: wii/probe/apps
+
   build:
     runs-on: macos-latest
     steps:

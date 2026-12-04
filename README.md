@@ -9,6 +9,7 @@ app makes one for you.
 | **Mac** | Open (no password) | Internet over Ethernet or an iPhone USB cable |
 | **Linux / Raspberry Pi** | WEP (password) | Internet over Ethernet, or a second Wi-Fi adapter |
 | Windows | Coming soon | |
+| Wii (experimental) | Testing: see [wii/probe](wii/probe) | The Wii LAN Adapter |
 
 ## Mac
 

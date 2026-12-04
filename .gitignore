@@ -6,3 +6,5 @@ mac/DS-WiFi-Assistant.app/
 mac/build/
 *.zip
 testbed/linux/.vm/
+wii/probe/build/
+wii/probe/apps/
