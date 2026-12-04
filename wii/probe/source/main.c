@@ -24,7 +24,7 @@ bool disable_ahbprot(void);  /* source/ahbprot.c */
 
 static FILE *logf;
 static int chan = 1;
-static int nopatch;  /* nopatch: leave WD as it is, to compare */  /* a channel WD allows for DS mode; PictoChat's room A is on 1 */
+static int nopatch, notx;  /* nopatch: leave WD as it is; notx: send no test frames (both to compare) */  /* a channel WD allows for DS mode; PictoChat's room A is on 1 */
 static s32 udp = -1;  /* log=IP:PORT also sends every line there over UDP, for runs started with wiiload */
 static struct sockaddr_in logto;
 static mutex_t io_lock = LWP_MUTEX_NULL;  /* libogc's network calls aren't safe from two threads at once */
@@ -402,7 +402,8 @@ static void wl_test(int secs)
         u8 par[2 + sizeof eth] = { 0 };
         snprintf((char *)eth + 14, sizeof eth - 14, "DS-WiFi-Probe TX test %d", t);
         memcpy(par + 2, eth, sizeof eth);
-        if (t < 3) wl_call(fd, 0x0100, par, sizeof par, 0);
+        if (notx) ;
+        else if (t < 3) wl_call(fd, 0x0100, par, sizeof par, 0);
         else {  /* quietly after the first few */
             memset(wl, 0, 16); wl[12] = 0x01; wl[15] = sizeof par / 2; memcpy(wl + 16, par, sizeof par);
             ioctlv v = { wl, (16 + sizeof par + 31) & ~31 };
@@ -440,6 +441,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "sendmodes")) sendtest = 2;
         else if (!strcmp(argv[i], "wl")) wltest = 1;
         else if (!strcmp(argv[i], "nopatch")) nopatch = 1;
+        else if (!strcmp(argv[i], "notx")) notx = 1;
         else if (!strcmp(argv[i], "open")) wep = 0;
         else if (!strncmp(argv[i], "ch=", 3)) chan = atoi(argv[i] + 3);
         else if (!strncmp(argv[i], "secs=", 5)) secs = atoi(argv[i] + 5);

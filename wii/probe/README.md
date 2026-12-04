@@ -93,13 +93,18 @@ frame a second (EtherType 0x88b5), and they go out as ordinary data frames from 
 A Mac sees the network in a scan but won't join it (CoreWLAN error -3900), with or without the WD patch,
 so it can't stand in for a DS. The `nopatch` option runs `wl` without the patch, for comparison.
 
+Later runs (0.6.3, with and without the patch and test frames): the DS probes for `DS-Online` by name, the
+Wii answers with the same probe responses and beacons as in the run where it joined (byte for byte, same
+beacon timing), but the DS never authenticates and its connection test ends with 51301. No other network
+called `DS-Online` was on the air. The cause is on the DS side or in timing not yet found.
+
 Still open: whether the DS's data frames now reach the app (see mode 3 above) and sending replies back
 (`0x0100` MA-Data.Request, which `CallWL` should be able to send).
 
 ## Test options (for wiiload)
 
 `open` / `wep`, `ch=1|7|13`, `secs=N` (quit after N seconds), `log=IP:PORT` (copy every line over UDP),
-`nopatch` (run `wl` without patching WD), `modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
+`nopatch` (run `wl` without patching WD), `notx` (send no test frames in `wl`), `modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
 up by hand through `WD_CallWL` as an open network named `DS-Online`, for `secs` seconds, default 30). For example:
 `wiiload boot.dol modes wep ch=1 log=192.168.1.10:5555`
 
