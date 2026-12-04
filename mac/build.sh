@@ -5,12 +5,13 @@ cd "$(dirname "$0")"
 APP=DS-WiFi-Assistant.app
 rm -rf "$APP" build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build
 
-clang -fobjc-arc -Wall -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
-  -framework Foundation -framework CoreWLAN ds_wifi_assistant_mac.m -o ds-wifi-assistant
-for arch in arm64 x86_64; do
-  swiftc -O -parse-as-library -target $arch-apple-macos13.0 App.swift -o build/app-$arch
-done
-lipo -create build/app-arm64 build/app-x86_64 -output "$APP/Contents/MacOS/DS-WiFi-Assistant"
+# Universal 2, OS X 10.9 and later (the arm64 slice is always 11.0+). Compiled with ARC but linked
+# without it: libobjc has the ARC calls since 10.7, and new SDKs no longer ship libarclite.
+FLAGS="-Wall -Wno-deprecated-declarations -arch arm64 -arch x86_64 -mmacosx-version-min=10.9"
+clang $FLAGS -fobjc-arc -c ds_wifi_assistant_mac.m -o build/tool.o
+clang $FLAGS build/tool.o -framework Foundation -framework CoreWLAN -o ds-wifi-assistant
+clang $FLAGS -fobjc-arc -c App.m -o build/app.o
+clang $FLAGS build/app.o -framework Cocoa -o "$APP/Contents/MacOS/DS-WiFi-Assistant"
 cp ds-wifi-assistant AppIcon.icns "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<'EOF'
@@ -24,7 +25,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0.1</string>
   <key>CFBundleVersion</key><string>2</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>10.9</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 EOF

@@ -17,6 +17,7 @@ static NSString *const kAnchor = @"com.apple/ds-wifi-assistant";
 static NSString *const kCreator = @"ds-wifi-assistant";
 // Default DNS is YAWFC (95.217.72.119), which points DS online games at working servers.
 static const long kSecurityOpen = 0x2;  // CoreWiFi security bit; WEP bits (0x4, 0x8) are rejected by airportd's hotspot code
+static const long kSecurityOpenOld = 0;  // the same "no security" in the older CWSecurity numbering
 static volatile sig_atomic_t gStop = 0;
 
 static NSString *sh(NSString *cmd) {
@@ -114,7 +115,9 @@ int main(int argc, char **argv) { @autoreleasepool {
   if (!isIPv4(dns)) { fprintf(stderr, "--dns must be an IPv4 address.\n"); return 2; }
   if (geteuid() != 0) { fprintf(stderr, "Please run with sudo.\n"); return 1; }
 
-  CWInterface *wifi = [[CWWiFiClient sharedWiFiClient] interface];
+  Class client = NSClassFromString(@"CWWiFiClient");  // 10.10+; 10.9 has only +[CWInterface interface]
+  CWInterface *wifi = client ? [[client sharedWiFiClient] interface]
+                             : ((id(*)(id, SEL))objc_msgSend)([CWInterface class], NSSelectorFromString(@"interface"));
   NSString *upstream = sh(@"route -n get default 2>/dev/null | awk '/interface:/{print $2}'");
   if (!wifi) { fprintf(stderr, "No Wi-Fi hardware found.\n"); return 1; }
   if (!upstream.length || [upstream isEqual:wifi.interfaceName]) {
@@ -131,15 +134,22 @@ int main(int argc, char **argv) { @autoreleasepool {
   NSString *oldForwarding = sh(@"sysctl -n net.inet.ip.forwarding");
   NSString *apIface = nil, *pfToken = nil;
 
+  SEL start = NSSelectorFromString(@"startHostAPModeWithSSID:securityType:channel:password:error:");
+  if (![wifi respondsToSelector:start]) {
+    fprintf(stderr, "This version of macOS doesn't have the hotspot feature this tool uses.\n");
+    return 1;
+  }
   NSError *err = nil;
-  BOOL ok = ((BOOL(*)(id, SEL, id, long, id, id, NSError **))objc_msgSend)(wifi,
-      NSSelectorFromString(@"startHostAPModeWithSSID:securityType:channel:password:error:"),
-      ssidData, kSecurityOpen, ch, nil, &err);
+  BOOL ok = ((BOOL(*)(id, SEL, id, long, id, id, NSError **))objc_msgSend)(wifi, start, ssidData, kSecurityOpen, ch, nil, &err);
+  if (!ok) {  // older macOS numbers security types differently
+    err = nil;
+    ok = ((BOOL(*)(id, SEL, id, long, id, id, NSError **))objc_msgSend)(wifi, start, ssidData, kSecurityOpenOld, ch, nil, &err);
+  }
   if (!ok) { fprintf(stderr, "macOS refused to start the hotspot: %s\n", err.localizedDescription.UTF8String); return 1; }
 
   // Apple Silicon Macs run the hotspot on a separate ap1 interface; older Macs use the Wi-Fi interface itself.
   for (int i = 0; i < 50 && !apIface; i++, usleep(100000))
-    if ([sh(@"ifconfig ap1 2>/dev/null") containsString:@"status: active"]) apIface = @"ap1";
+    if ([sh(@"ifconfig ap1 2>/dev/null") rangeOfString:@"status: active"].location != NSNotFound) apIface = @"ap1";
   if (!apIface) apIface = wifi.interfaceName;
 
   sh([NSString stringWithFormat:@"ifconfig %@ inet %@.1 netmask 255.255.255.0 up", apIface, kSubnet]);

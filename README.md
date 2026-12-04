@@ -13,6 +13,8 @@ app makes one for you.
 
 ## Mac
 
+Runs on OS X 10.9 Mavericks and later, on Intel and Apple Silicon Macs.
+
 1. Download **DS-WiFi-Assistant-macOS.zip** from the [latest release](../../releases/latest) and open it.
 2. Drag **DS-WiFi-Assistant** into your Applications folder and open it.
    - If macOS says it can't check the app: open **System Settings > Privacy & Security**, scroll down,
@@ -27,6 +29,7 @@ Notes:
 - Devices get YAWFC's DNS server (95.217.72.119) so DS online games reach working servers.
   It's filled in for you; to use a different service, change the **DNS server** box before starting.
 - This uses a part of macOS that Apple doesn't document, so a future macOS update could break it.
+  Older versions of OS X may not have it; the app tells you if yours doesn't.
 
 ## Linux / Raspberry Pi
 
