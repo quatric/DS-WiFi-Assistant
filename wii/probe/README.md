@@ -73,7 +73,12 @@ about 8 beacons a second: SSID `DS-Online`, ESS, short preamble, 1 and 2 Mbit/s,
 Nintendo's vendor element. Start with no game info and DTIM 1 is refused (result 4). With a 32-byte
 name field the SSID goes out padded with zeros, so the probe now tries a 9-byte name first.
 
-Still open: whether a DS lists and joins it, and getting its data frames to the app (see mode 3 above).
+A DS joins it (probe 0.5.2, 2-minute run): its access point search got probe responses for `DS-Online`,
+it authenticated (open system), was associated by the chip itself (AID 1, successful), then sent DHCP
+requests. Nothing answered them, because WD drops data frames in mode 0.
+
+Still open: getting the DS's data frames to the app (see mode 3 above) and sending replies back
+(`0x0100` MA-Data.Request, which `CallWL` should be able to send).
 
 ## Test options (for wiiload)
 
