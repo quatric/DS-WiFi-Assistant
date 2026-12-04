@@ -23,7 +23,8 @@ bool disable_ahbprot(void);  /* source/ahbprot.c */
 #define STACK 0x8000
 
 static FILE *logf;
-static int chan = 1;  /* a channel WD allows for DS mode; PictoChat's room A is on 1 */
+static int chan = 1;
+static int nopatch;  /* nopatch: leave WD as it is, to compare */  /* a channel WD allows for DS mode; PictoChat's room A is on 1 */
 static s32 udp = -1;  /* log=IP:PORT also sends every line there over UDP, for runs started with wiiload */
 static struct sockaddr_in logto;
 static mutex_t io_lock = LWP_MUTEX_NULL;  /* libogc's network calls aren't safe from two threads at once */
@@ -296,7 +297,7 @@ static u8 *wl_call(s32 fd, u16 cmd, const void *par, int parlen, int replen)
     wl[15] = parlen / 2;
     if (parlen) memcpy(wl + 16, par, parlen);
     u8 *rep = wl + req;
-    rep[0] = cmd >> 8; rep[1] = cmd; rep[3] = (replen - 3) / 2; rep[5] = 3;  /* as WD fills it in */
+    if (replen) { rep[0] = cmd >> 8; rep[1] = cmd; rep[3] = (replen - 3) / 2; rep[5] = 3; }  /* as WD fills it in */
     ioctlv v = { wl, (req + replen + 31) & ~31 };
     s32 r = IOS_Ioctlv(fd, IOCTLV_WD_CALL_WL, 0, 1, &v);
     say("  WL %04x: ioctl %d, result %02x%02x\n", cmd, (int)r, rep[4], rep[5]);
@@ -336,7 +337,7 @@ static int patch_wd(int on)
  * network at best; it can't carry a DS's traffic yet. */
 static void wl_test(int secs)
 {
-    int patched = patch_wd(1);
+    int patched = nopatch ? 0 : patch_wd(1);
     s32 fd = WD_Init(0);  /* mode 0 */
     if (fd < 0) { say("  open in mode 0 failed (%d)\n", (int)fd); return; }
     u8 *r;
@@ -368,7 +369,6 @@ static void wl_test(int secs)
     /* Start.request: SSID length, SSID[32], beacon period, DTIM, channel, basic rates, rates, game info
      * length, game info. Tried in order until one is accepted. */
     struct { const char *what; u16 len, dtim, gameinfo, type; } v[] = {
-        { "E: 9-byte name, DTIM 2, no game info (no Nintendo element, so the DS lists it?)", 9, 2, 0, 0 },
         { "C: 9-byte name, DTIM 2, 16 bytes game info", 9, 2, 16, 0 },
         { "B: as WD (32-byte name field, DTIM 2, 16 bytes game info)", 32, 2, 16, 0 },  /* on air in 0.5.1 */
         { "A: 9-byte name, DTIM 1, no game info", 9, 1, 0, 0 },  /* result 4 in 0.5.0 and 0.5.1 */
@@ -393,7 +393,23 @@ static void wl_test(int secs)
     running = 1;
     lwp_t rt;
     if (secs) LWP_CreateThread(&rt, recv_main, NULL, recv_stack, STACK, 0x50);
-    sleep(secs);
+    /* Once a second, send a broadcast test frame through MA-Data.Request (0x0100): a flags word (0), then
+     * an Ethernet frame, which WD pads to 60 bytes. EtherType 0x88b5 is the one set aside for tests. */
+    u8 eth[60] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+    memcpy(eth + 6, mac, 6);
+    eth[12] = 0x88; eth[13] = 0xb5;
+    for (int t = 0; t < secs; t++) {
+        u8 par[2 + sizeof eth] = { 0 };
+        snprintf((char *)eth + 14, sizeof eth - 14, "DS-WiFi-Probe TX test %d", t);
+        memcpy(par + 2, eth, sizeof eth);
+        if (t < 3) wl_call(fd, 0x0100, par, sizeof par, 0);
+        else {  /* quietly after the first few */
+            memset(wl, 0, 16); wl[12] = 0x01; wl[15] = sizeof par / 2; memcpy(wl + 16, par, sizeof par);
+            ioctlv v = { wl, (16 + sizeof par + 31) & ~31 };
+            IOS_Ioctlv(fd, IOCTLV_WD_CALL_WL, 0, 1, &v);
+        }
+        sleep(1);
+    }
     running = 0;
     say("  %d frames from clients (WD %s)\n", frames, patched ? "patched" : "not patched");
     wl_call(fd, 0x0302, NULL, 0, 6);   /* DEV Idle */
@@ -423,6 +439,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "send")) sendtest = 1;
         else if (!strcmp(argv[i], "sendmodes")) sendtest = 2;
         else if (!strcmp(argv[i], "wl")) wltest = 1;
+        else if (!strcmp(argv[i], "nopatch")) nopatch = 1;
         else if (!strcmp(argv[i], "open")) wep = 0;
         else if (!strncmp(argv[i], "ch=", 3)) chan = atoi(argv[i] + 3);
         else if (!strncmp(argv[i], "secs=", 5)) secs = atoi(argv[i] + 5);

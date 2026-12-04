@@ -86,13 +86,20 @@ Probe 0.6 patches WD in memory so data frames reach `WD_ReceiveFrame` in mode 0 
 found by searching IOS's part of MEM2, restored afterwards). This needs AHBPROT off: `ahb_access` in
 meta.xml, or `source/ahbprot.c` (Aeplet's /dev/sha exploit, MIT). On IOS58 the patch applies.
 
+Sending works (probe 0.6.3): `0x0100` (MA-Data.Request) takes a flags word (0) and an Ethernet frame
+(destination, source, EtherType, payload; WD pads it to 60 bytes). The `wl` test sends one broadcast test
+frame a second (EtherType 0x88b5), and they go out as ordinary data frames from the access point.
+
+A Mac sees the network in a scan but won't join it (CoreWLAN error -3900), with or without the WD patch,
+so it can't stand in for a DS. The `nopatch` option runs `wl` without the patch, for comparison.
+
 Still open: whether the DS's data frames now reach the app (see mode 3 above) and sending replies back
 (`0x0100` MA-Data.Request, which `CallWL` should be able to send).
 
 ## Test options (for wiiload)
 
 `open` / `wep`, `ch=1|7|13`, `secs=N` (quit after N seconds), `log=IP:PORT` (copy every line over UDP),
-`modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
+`nopatch` (run `wl` without patching WD), `modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
 up by hand through `WD_CallWL` as an open network named `DS-Online`, for `secs` seconds, default 30). For example:
 `wiiload boot.dol modes wep ch=1 log=192.168.1.10:5555`
 
