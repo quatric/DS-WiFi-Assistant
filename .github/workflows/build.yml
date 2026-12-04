@@ -34,8 +34,17 @@ jobs:
       - name: Build Mac app
         run: ./mac/build.sh
 
-      - name: Mac tool self-check
-        run: ./mac/ds-wifi-assistant --selftest
+      - name: Mac self-checks
+        run: |
+          ./mac/ds-wifi-assistant --selftest
+          ./mac/DS-WiFi-Assistant.app/Contents/MacOS/DS-WiFi-Assistant --selftest
+
+      - name: Versions match the tag (the update check compares against them)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -q "^VERSION = \"$v\"" linux/ds_wifi_assistant.py
+          grep -q "CFBundleShortVersionString</key><string>$v<" mac/build.sh
 
       - name: Package
         run: |

@@ -12,6 +12,86 @@ static NSString *const kScript =
      "  do shell script cmd & \"> \" & quoted form of (item 1 of argv) & \" 2>&1\" with administrator privileges\n"
      "end run";
 static NSString *const kYAWFC = @"95.217.72.119";
+static NSString *const kRepo = @"https://github.com/quatric/DS-WiFi-Assistant";
+
+// Runs a tool and returns what it printed; *status gets its exit code (-1 if it couldn't start).
+static NSString *runTool(NSString *path, NSArray *args, int *status) {
+  NSTask *t = [[NSTask alloc] init];
+  t.launchPath = path;
+  t.arguments = args;
+  NSPipe *out = [NSPipe pipe];
+  t.standardOutput = out;
+  t.standardError = [NSFileHandle fileHandleWithNullDevice];
+  @try {
+    [t launch];
+  } @catch (NSException *x) {
+    if (status) *status = -1;
+    return @"";
+  }
+  NSData *d = [out.fileHandleForReading readDataToEndOfFile];
+  [t waitUntilExit];
+  if (status) *status = t.terminationStatus;
+  return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+// The tag GitHub's /releases/latest redirected to. Only plain version tags pass, so it's safe in a URL.
+static NSString *tagFromURL(NSString *url) {
+  NSRange r = [url rangeOfString:@"/releases/tag/"];
+  if (r.location == NSNotFound) return nil;
+  NSString *tag = [url substringFromIndex:NSMaxRange(r)];
+  NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"^v?[0-9]+(\\.[0-9]+)*$" options:0 error:NULL];
+  return [re numberOfMatchesInString:tag options:0 range:NSMakeRange(0, tag.length)] ? tag : nil;
+}
+
+static BOOL isNewer(NSString *tag, NSString *mine) {
+  if ([tag hasPrefix:@"v"]) tag = [tag substringFromIndex:1];
+  return [tag compare:mine options:NSNumericSearch] == NSOrderedDescending;
+}
+
+// Waits for this app to quit, swaps in the new copy, starts it and cleans up. $1 pid, $2 new app, $3 this app, $4 staging.
+static NSString *const kSwap =
+    @"while kill -0 \"$1\" 2>/dev/null; do sleep 1; done\n"
+     "mv \"$3\" \"$4/old.app\" && { mv \"$2\" \"$3\" || mv \"$4/old.app\" \"$3\"; }\n"
+     "open \"$3\"; rm -rf \"$4\"";
+
+// Downloads and unpacks the release next to this app and starts the swap. nil on success, else why not.
+static NSString *installUpdate(NSString *tag) {
+  NSFileManager *fm = [NSFileManager defaultManager];
+  NSString *app = [[NSBundle mainBundle] bundlePath], *parent = app.stringByDeletingLastPathComponent;
+  if (![fm isWritableFileAtPath:parent])  // also the case when macOS runs it from a read-only copy
+    return [NSString stringWithFormat:@"DS-WiFi-Assistant can't write to %@.", parent];
+  // staged beside the app so the final move stays on one disk
+  NSString *tmpl = [parent stringByAppendingPathComponent:@".DS-WiFi-Assistant-update.XXXXXX"];
+  char path[PATH_MAX];
+  strlcpy(path, tmpl.fileSystemRepresentation, sizeof path);
+  if (!mkdtemp(path)) return @"Couldn't make a folder for the download.";
+  NSString *tmp = [fm stringWithFileSystemRepresentation:path length:strlen(path)];
+  NSString *zip = [tmp stringByAppendingPathComponent:@"update.zip"];
+  NSString *fresh = [tmp stringByAppendingPathComponent:@"new/DS-WiFi-Assistant.app"];
+  NSString *url = [NSString stringWithFormat:@"%@/releases/download/%@/DS-WiFi-Assistant-macOS.zip", kRepo, tag];
+  NSString *err = nil;
+  int st;
+  runTool(@"/usr/bin/curl", @[ @"-fsSL", @"-m", @"600", @"-o", zip, url ], &st);
+  if (st) err = @"Couldn't download the update.";
+  if (!err) {
+    runTool(@"/usr/bin/ditto", @[ @"-x", @"-k", zip, [tmp stringByAppendingPathComponent:@"new"] ], &st);
+    if (st || ![fm fileExistsAtPath:[fresh stringByAppendingPathComponent:@"Contents/MacOS/DS-WiFi-Assistant"]])
+      err = @"The download didn't contain the app.";
+  }
+  if (!err) {
+    NSTask *t = [[NSTask alloc] init];
+    t.launchPath = @"/usr/bin/nohup";
+    t.arguments = @[ @"/bin/sh", @"-c", kSwap, @"sh", [NSString stringWithFormat:@"%d", getpid()], fresh, app, tmp ];
+    t.standardOutput = t.standardError = [NSFileHandle fileHandleWithNullDevice];
+    @try {
+      [t launch];
+    } @catch (NSException *x) {
+      err = @"Couldn't start the update.";
+    }
+  }
+  if (err) [fm removeItemAtPath:tmp error:NULL];
+  return err;
+}
 
 @interface AppDelegate : NSObject <NSApplicationDelegate>
 @end
@@ -96,6 +176,50 @@ static NSTextField *label(NSString *s, NSRect r) {
   [window center];
   [window makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
+  if (!getenv("DS_WIFI_ASSISTANT_NO_UPDATE_CHECK")) [self checkForUpdate];
+}
+
+- (void)checkForUpdate {
+  NSString *mine = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    NSString *url = runTool(@"/usr/bin/curl", @[ @"-fsIL", @"-m", @"15", @"-o", @"/dev/null", @"-w", @"%{url_effective}",
+                                                [kRepo stringByAppendingString:@"/releases/latest"] ], NULL);
+    NSString *tag = tagFromURL(url);  // nil when offline: say nothing
+    if (tag && mine && isNewer(tag, mine))
+      dispatch_async(dispatch_get_main_queue(), ^{ [self offerUpdate:tag]; });
+  });
+}
+
+- (void)offerUpdate:(NSString *)tag {
+  if (task) {  // never interrupt a running hotspot; ask once it's off
+    [self performSelector:@selector(offerUpdate:) withObject:tag afterDelay:5];
+    return;
+  }
+  NSAlert *a = [[NSAlert alloc] init];
+  a.messageText = @"Update available";
+  a.informativeText = [NSString stringWithFormat:@"DS-WiFi-Assistant %@ is out (you have v%@).\n\n"
+                                                  "Update now? The app restarts when it's done.", tag,
+                       [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"]];
+  [a addButtonWithTitle:@"Update Now"];
+  [a addButtonWithTitle:@"Not Now"];
+  if ([a runModal] != NSAlertFirstButtonReturn) return;
+  button.enabled = NO;
+  log.string = @"Downloading the update...";
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    NSString *err = installUpdate(tag);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!err) { [NSApp terminate:nil]; return; }
+      button.enabled = YES;
+      log.string = @"Not running.";
+      NSAlert *f = [[NSAlert alloc] init];
+      f.messageText = @"Update failed";
+      f.informativeText = [err stringByAppendingString:@"\n\nOpen the download page instead?"];
+      [f addButtonWithTitle:@"Open Page"];
+      [f addButtonWithTitle:@"Cancel"];
+      if ([f runModal] == NSAlertFirstButtonReturn)
+        [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[NSString stringWithFormat:@"%@/releases/tag/%@", kRepo, tag]]];
+    });
+  });
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return YES; }
@@ -184,6 +308,16 @@ static NSTextField *label(NSString *s, NSRect r) {
 
 int main(int argc, const char **argv) {
   @autoreleasepool {
+    if (argc > 1 && !strcmp(argv[1], "--selftest")) {
+      NSString *base = [kRepo stringByAppendingString:@"/releases/tag/"];
+      NSCAssert([tagFromURL([base stringByAppendingString:@"v1.2.0"]) isEqualToString:@"v1.2.0"], @"tag");
+      for (NSString *bad in @[ @"v1;rm", @"nightly", @"" ])
+        NSCAssert(!tagFromURL([base stringByAppendingString:bad]), @"bad tag %@", bad);
+      NSCAssert(!tagFromURL(@"https://github.com/quatric/DS-WiFi-Assistant/releases"), @"no tag");
+      NSCAssert(isNewer(@"v1.0.10", @"1.0.9") && !isNewer(@"v1.0.1", @"1.0.1") && !isNewer(@"v1.0", @"1.0.1"), @"order");
+      puts("selftest ok");
+      return 0;
+    }
     NSApplication *app = [NSApplication sharedApplication];
     app.activationPolicy = NSApplicationActivationPolicyRegular;
     NSMenu *bar = [[NSMenu alloc] init], *appMenu = [[NSMenu alloc] init], *edit = [[NSMenu alloc] initWithTitle:@"Edit"];

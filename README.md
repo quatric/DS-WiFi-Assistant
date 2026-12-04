@@ -30,6 +30,7 @@ Notes:
   It's filled in for you; to use a different service, change the **DNS server** box before starting.
 - This uses a part of macOS that Apple doesn't document, so a future macOS update could break it.
   Older versions of OS X may not have it; the app tells you if yours doesn't.
+- When a new version is out, the app offers to update itself when it opens.
 
 ## Linux / Raspberry Pi
 
@@ -53,6 +54,7 @@ Notes:
 - The Wi-Fi adapter that runs the network can't also be your internet connection: use Ethernet or a second (USB) Wi-Fi adapter.
 - Devices get YAWFC's DNS server (95.217.72.119); change the **DNS server** box (or use `--dns`) for a different one.
 - hostapd needs WEP support built in. Raspberry Pi OS and Debian have it; if hostapd fails with a WEP error, your distro's build doesn't.
+- When a new version is out, the window offers to update itself when it opens.
 
 ## Command line (Mac)
 

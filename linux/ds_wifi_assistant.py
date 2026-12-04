@@ -12,6 +12,7 @@ import argparse
 import ipaddress
 import os
 import random
+import re
 import shutil
 import signal
 import string
@@ -20,6 +21,8 @@ import sys
 import tempfile
 import threading
 
+VERSION = "1.0.1"  # keep in step with mac/build.sh; CI checks both against the release tag
+REPO = "https://github.com/quatric/DS-WiFi-Assistant"
 SUBNET = "192.168.77"
 YAWFC_DNS = "95.217.72.119"  # YAWFC: points DS online games at working servers
 TOOLS = ["hostapd", "dnsmasq", "iptables", "ip"]
@@ -82,6 +85,18 @@ def internet_interface():
 
 def random_key():
     return "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(13))
+
+
+def version_tuple(tag):
+    """(1, 0, 1) for "v1.0.1" or "1.0.1"; None for anything else."""
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)", (tag or "").strip())
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def tag_from_url(url):
+    """The tag GitHub's /releases/latest redirected to. Only plain version tags pass, so it's safe in a URL."""
+    m = re.search(r"/releases/tag/([^/?#\s]+)$", url or "")
+    return m.group(1) if m and version_tuple(m.group(1)) else None
 
 
 def ask(prompt, default):
@@ -328,10 +343,72 @@ def gui():
                 pass
         Gtk.main_quit()
 
+    def check_update():
+        import urllib.request
+        try:
+            with urllib.request.urlopen(REPO + "/releases/latest", timeout=15) as r:
+                tag = tag_from_url(r.geturl())
+        except Exception:
+            return  # offline or GitHub unreachable: say nothing
+        if tag and version_tuple(tag) > version_tuple(VERSION):
+            GLib.idle_add(offer_update, tag)
+
+    def offer_update(tag):
+        if state["proc"]:  # never interrupt a running hotspot; ask once it's off
+            GLib.timeout_add_seconds(5, offer_update, tag)
+            return False
+        script = os.path.abspath(__file__)
+        writable = os.access(script, os.W_OK) and os.access(os.path.dirname(script), os.W_OK)
+        d = Gtk.MessageDialog(transient_for=win, modal=True, message_type=Gtk.MessageType.QUESTION,
+                              buttons=Gtk.ButtonsType.YES_NO, text="Update available")
+        d.format_secondary_text("DS-WiFi-Assistant %s is out (you have v%s).\n\n%s" % (
+            tag, VERSION, "Update now? The window restarts when it's done." if writable
+            else "Open the download page?"))
+        yes = d.run() == Gtk.ResponseType.YES
+        d.destroy()
+        if yes and writable:
+            install_update(tag, script)
+        elif yes:
+            import webbrowser
+            webbrowser.open(REPO + "/releases/tag/" + tag)
+        return False
+
+    def install_update(tag, script):
+        import urllib.request
+        status.set_text("Downloading the update...")
+        button.set_sensitive(False)
+
+        def work():
+            tmp = None
+            try:
+                url = "%s/releases/download/%s/ds_wifi_assistant.py" % (REPO, tag)
+                with urllib.request.urlopen(url, timeout=60) as r:
+                    data = r.read()
+                compile(data, "ds_wifi_assistant.py", "exec")  # a cut-off download must not replace this file
+                fd, tmp = tempfile.mkstemp(dir=os.path.dirname(script))
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.chmod(tmp, os.stat(script).st_mode & 0o777)
+                os.replace(tmp, script)
+            except Exception as e:
+                if tmp and os.path.exists(tmp):
+                    os.remove(tmp)
+                GLib.idle_add(update_failed, tag, str(e))
+                return
+            GLib.idle_add(lambda: os.execv(sys.executable, [sys.executable, script] + sys.argv[1:]))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def update_failed(tag, why):
+        button.set_sensitive(True)
+        status.set_text("The update didn't work (%s). Get it from %s/releases/tag/%s" % (why, REPO, tag))
+
     button.connect("clicked", lambda _: stop() if state["proc"] else start())
     win.connect("destroy", on_close)
     win.show_all()
     button.grab_focus()
+    if not os.environ.get("DS_WIFI_ASSISTANT_NO_UPDATE_CHECK"):
+        threading.Thread(target=check_update, daemon=True).start()
     Gtk.main()
 
 
@@ -357,6 +434,10 @@ def selftest():
     dconf = dnsmasq_conf("wlan1", YAWFC_DNS)
     assert "dhcp-range=192.168.77.10" in dconf and "dhcp-option=6,95.217.72.119" in dconf
     assert "wmm_enabled=0" in conf
+    assert version_tuple("v1.0.10") > version_tuple("1.0.9") and version_tuple("latest") is None
+    assert tag_from_url(REPO + "/releases/tag/v1.2.0") == "v1.2.0"
+    for bad in [REPO + "/releases", REPO + "/releases/tag/v1;rm", REPO + "/releases/tag/nightly"]:
+        assert tag_from_url(bad) is None, bad
     print("selftest ok")
 
 
