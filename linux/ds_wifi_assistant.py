@@ -108,7 +108,7 @@ def main():
                  "Use Ethernet for internet, or plug in a USB Wi-Fi adapter for the hotspot.")
 
     try:
-        ssid = check_ssid(a.ssid or ask("Network name", "DS-WiFi"))
+        ssid = check_ssid(a.ssid or ask("Network name", "DS-Online"))
         key = a.key or ask("WEP key (5/13 chars or 10/26 hex)",
                            "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(13)))
         wep_key(key)

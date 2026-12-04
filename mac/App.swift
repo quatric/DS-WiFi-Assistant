@@ -85,7 +85,7 @@ final class Hotspot: ObservableObject {
 
 struct ContentView: View {
     @EnvironmentObject private var hotspot: Hotspot
-    @AppStorage("ssid") private var ssid = "DS-WiFi"
+    @AppStorage("ssid") private var ssid = "DS-Online"
     @AppStorage("channel") private var channel = 6
     @AppStorage("dns") private var dns = ""
 

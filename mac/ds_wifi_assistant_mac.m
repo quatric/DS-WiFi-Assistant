@@ -97,7 +97,7 @@ static void onSignal(int sig) { (void)sig; gStop = 1; }
 
 int main(int argc, char **argv) { @autoreleasepool {
   setvbuf(stdout, NULL, _IOLBF, 0);  // show status lines right away even when output goes to a file
-  NSString *ssid = @"DS-WiFi", *dns = nil, *heartbeat = nil; long channel = 6;
+  NSString *ssid = @"DS-Online", *dns = nil, *heartbeat = nil; long channel = 6;
   for (int i = 1; i < argc; i++) {
     NSString *a = @(argv[i]), *v = i + 1 < argc ? @(argv[i + 1]) : nil;
     if ([a isEqual:@"--selftest"]) return selftest();

@@ -18,7 +18,7 @@ app makes one for you.
      click **Open Anyway** next to DS-WiFi-Assistant, and confirm. You only do this once.
 3. Plug in Ethernet (or your iPhone with a USB cable and turn on Personal Hotspot).
 4. Click **Start Hotspot** and enter your Mac password.
-5. On the DS: **Nintendo WFC Settings > Connection 1 > Search for an Access Point**, pick **DS-WiFi**.
+5. On the DS: **Nintendo WFC Settings > Connection 1 > Search for an Access Point**, pick **DS-Online**.
 6. Click **Stop Hotspot** (or quit the app) when you're done. Your Mac's Wi-Fi reconnects by itself.
 
 Notes:
