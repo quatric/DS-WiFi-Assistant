@@ -435,6 +435,61 @@ out:
     LWP_MutexUnlock(tcp_lock);
 }
 
+/* UDP from the DS (GameSpy's availability check, matchmaking), relayed through a Wii socket per DS port
+ * and destination; replies go back to the DS from that destination.
+ * shortcut: replies only come from the address the DS sent to, no NAT for other peers yet. */
+#define NUDP 16
+struct ufl { int used, sock; u8 dsmac[6], dsip[4], dip[4]; u16 sport, dport; u32 last; };
+static struct ufl ufls[NUDP];
+
+static void ds_udp_out(const u8 *e, const u8 *ip, u16 sp, u16 dp, const u8 *d, int n)
+{
+    LWP_MutexLock(tcp_lock);
+    struct ufl *f = NULL, *spare = NULL, *oldest = &ufls[0];
+    for (int i = 0; i < NUDP; i++) {
+        if (ufls[i].used && ufls[i].sport == sp && ufls[i].dport == dp && !memcmp(ufls[i].dip, ip + 16, 4)) f = &ufls[i];
+        else if (!ufls[i].used && !spare) spare = &ufls[i];
+        if (ufls[i].last < oldest->last) oldest = &ufls[i];
+    }
+    if (!f) {
+        f = spare ? spare : oldest;
+        LWP_MutexLock(io_lock);
+        if (f->used && f->sock >= 0) net_close(f->sock);
+        memset(f, 0, sizeof *f);
+        f->sock = net_socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+        LWP_MutexUnlock(io_lock);
+        f->used = 1;
+        memcpy(f->dsmac, e + 6, 6); memcpy(f->dsip, ip + 12, 4); memcpy(f->dip, ip + 16, 4);
+        f->sport = sp; f->dport = dp;
+        say("  UDP %d.%d.%d.%d:%d from the DS: relaying\n", ip[16], ip[17], ip[18], ip[19], dp);
+    }
+    f->last = now_ms();
+    struct sockaddr_in to = { 0 };
+    to.sin_family = AF_INET; to.sin_port = htons(dp);
+    memcpy(&to.sin_addr, ip + 16, 4);
+    LWP_MutexLock(io_lock);
+    if (f->sock >= 0) net_sendto(f->sock, d, n, 0, (struct sockaddr *)&to, 8);
+    LWP_MutexUnlock(io_lock);
+    LWP_MutexUnlock(tcp_lock);
+}
+
+/* Called from tcp_main with tcp_lock held: pass replies back, drop flows idle for 2 minutes. */
+static void udp_poll(u32 now)
+{
+    static u8 b[1472];
+    for (int i = 0; i < NUDP; i++) {
+        struct ufl *f = &ufls[i];
+        if (!f->used) continue;
+        s32 r = 0;
+        LWP_MutexLock(io_lock);
+        struct pollsd p = { f->sock, POLLIN, 0 };
+        if (f->sock >= 0 && net_poll(&p, 1, 0) > 0) r = net_recv(f->sock, b, sizeof b, 0);
+        if (now - f->last > 120000) { net_close(f->sock); f->used = 0; }
+        LWP_MutexUnlock(io_lock);
+        if (r > 0) { ds_udp(f->dsmac, f->dip, f->dport, f->dsip, f->sport, b, r); f->last = now; }
+    }
+}
+
 /* Server to DS: new data, our FIN once the server closes, resends, idle timeout. */
 static void *tcp_main(void *arg)
 {
@@ -471,6 +526,7 @@ static void *tcp_main(void *arg)
             if (c->fin_in && c->fin_out && c->snd_una == c->snd_nxt) tcp_free(c, "done");
             else if (now - c->last_act > 60000) { tcp_out(c, RST | ACK, c->snd_nxt, NULL, 0); tcp_free(c, "idle"); }
         }
+        udp_poll(now);
         LWP_MutexUnlock(tcp_lock);
         usleep(5000);
     }
@@ -492,6 +548,8 @@ static void ds_input(const u8 *e, int len, int real)
     if (proto == 17 && dp == 67) { ds_dhcp(ip + hl + 8, tot - hl - 8); return; }
     if (proto == 17 && dp == 53) { ds_dns(e + 6, ip + 16, ip + 12, sp, ip + hl + 8, tot - hl - 8); return; }  /* to any server: a DS set up by hand asks YAWFC directly */
     if (proto == 6 && memcmp(ip + 16, ap_ip, 4)) { ds_tcp(e, ip, hl, tot, real - 14); return; }
+    /* shortcut: a UDP datagram missing its last bytes (see ind_main) is passed on as cut */
+    if (proto == 17 && memcmp(ip + 16, ap_ip, 4) && tot >= hl + 8) { ds_udp_out(e, ip, sp, dp, ip + hl + 8, tot - hl - 8); return; }
     if (ip_logged++ < 40)
         say("  IP from the DS: %s to %d.%d.%d.%d port %d (%d bytes%s)\n", proto == 6 ? "TCP" : proto == 17 ? "UDP" : proto == 1 ? "ICMP" : "other",
             ip[16], ip[17], ip[18], ip[19], dp, tot, proto == 6 && (ip[hl + 13] & 2) ? ", connection request" : "");
@@ -834,6 +892,7 @@ static void wl_test(int secs)
     running = 0;
     usleep(20000);  /* let tcp_main see running = 0 */
     for (int i = 0; i < NCONN; i++) if (conns[i].used) tcp_free(&conns[i], "end of test");
+    for (int i = 0; i < NUDP; i++) if (ufls[i].used) { net_close(ufls[i].sock); ufls[i].used = 0; }
     say("  %d messages from the chip (WD %s)\n", frames, patched ? "patched" : "not patched");
     wl_call(fd, 0x0302, NULL, 0, 6);   /* DEV Idle */
     wl_call(fd, 0x0000, &zero, 2, 6);  /* MLME Reset */

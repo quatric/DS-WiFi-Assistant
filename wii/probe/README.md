@@ -121,9 +121,17 @@ from YAWFC.
 One driver quirk: the Wi-Fi driver (`00000063.app`) hands over each message rounded down to a multiple of
 4 bytes, so the last 1 to 3 bytes of a received frame can be missing (zeros); they aren't in WD's buffer
 either. TCP copes: the probe acknowledges only the intact part, leaving a remainder whose resent frame is a
-multiple of 4 long. A cut DNS question gets its type and class (A, IN) back. UDP otherwise isn't relayed yet.
+multiple of 4 long. A cut DNS question gets its type and class (A, IN) back.
 
-Next: UDP relaying (GameSpy), then a proper app.
+DNS sent to any server is answered the same way, so a DS whose connection has its DNS set by hand (to
+YAWFC's 95.217.72.119, say) works too; that case gave 52101 before probe 0.8.1.
+
+In a game (probe 0.8), the DS got through the Nintendo login (`nas.nintendowifi.net`, HTTPS on 443),
+GameSpy presence (`gpcm`, TCP 29900) and on to `gamestats2` over HTTP. Its UDP to the GameSpy master server
+(port 27900) wasn't relayed in 0.8; probe 0.8.1 relays UDP through a Wii socket per DS port and
+destination (replies only from that destination, so no peer-to-peer NAT yet). Not tested in a game yet.
+
+Next: a game session over UDP, then a proper app.
 
 ## Test options (for wiiload)
 
