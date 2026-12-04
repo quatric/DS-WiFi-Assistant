@@ -24,7 +24,7 @@ app makes one for you.
 Notes:
 - The network is open while it's on, so anyone nearby can use it. Turn it off when you're done playing.
 - Devices get YAWFC's DNS server (95.217.72.119) so DS online games reach working servers.
-  To use a different service, put its DNS server in the **DNS server** box before starting.
+  It's filled in for you; to use a different service, change the **DNS server** box before starting.
 - This uses a part of macOS that Apple doesn't document, so a future macOS update could break it.
 
 ## Linux / Raspberry Pi

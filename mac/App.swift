@@ -87,7 +87,7 @@ struct ContentView: View {
     @EnvironmentObject private var hotspot: Hotspot
     @AppStorage("ssid") private var ssid = "DS-Online"
     @AppStorage("channel") private var channel = 6
-    @AppStorage("dns") private var dns = ""
+    @AppStorage("dns") private var dns = "95.217.72.119"  // YAWFC
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -96,7 +96,7 @@ struct ContentView: View {
                 Picker("Channel", selection: $channel) {
                     ForEach(1...11, id: \.self) { Text("\($0)").tag($0) }
                 }
-                TextField("DNS server", text: $dns, prompt: Text("95.217.72.119 (YAWFC)"))
+                TextField("DNS server", text: $dns, prompt: Text("95.217.72.119"))
             }
             .disabled(hotspot.running)
 
