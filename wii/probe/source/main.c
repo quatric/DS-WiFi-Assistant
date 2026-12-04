@@ -278,6 +278,60 @@ static void send_test(int wep, int secs, int mode)
     WD_Deinit();
 }
 
+/* Raw commands to the wireless chip through WD_CallWL (ioctlv 0x100c). IOS58's WD copies the buffer to
+ * /dev/wl0 (ioctl 2) and back, but only while WD is open in mode 0. Layout, read from IOS58's WD module:
+ * 12 zero bytes, command, parameter count in halfwords, parameters; then the reply right after it:
+ * command, halfword count, result (0 = OK), data. Command numbers are listed in the README. */
+static u8 wl[512] __attribute__((aligned(32)));
+static u8 *wl_call(s32 fd, u16 cmd, const void *par, int parlen, int replen)
+{
+    int req = 16 + parlen;
+    memset(wl, 0, sizeof wl);
+    wl[12] = cmd >> 8; wl[13] = cmd;
+    wl[15] = parlen / 2;
+    if (parlen) memcpy(wl + 16, par, parlen);
+    u8 *rep = wl + req;
+    rep[0] = cmd >> 8; rep[1] = cmd; rep[3] = (replen - 3) / 2; rep[5] = 3;  /* as WD fills it in */
+    ioctlv v = { wl, (req + replen + 31) & ~31 };
+    s32 r = IOS_Ioctlv(fd, IOCTLV_WD_CALL_WL, 0, 1, &v);
+    say("  WL %04x: ioctl %d, result %02x%02x\n", cmd, (int)r, rep[4], rep[5]);
+    return r < 0 ? NULL : rep;
+}
+
+/* WD's DS host mode sends beacons with no network name (beacon frame type 1). Set the chip up by hand
+ * instead, with beacon frame type 0 and a real name, and stay on the air for a capture or a DS search.
+ * In mode 0 WD drops data frames from a DS (it only passes them up in mode 3), so this can show a named
+ * network at best; it can't carry a DS's traffic yet. */
+static void wl_test(int secs)
+{
+    s32 fd = IOS_Open("/dev/net/wd/command", 0x10000);  /* mode 0 */
+    if (fd < 0) { say("  open in mode 0 failed (%d)\n", (int)fd); return; }
+    u8 *r;
+    if ((r = wl_call(fd, 0x0306, NULL, 0, 134))) hex("  version: ", r, 134);
+    if ((r = wl_call(fd, 0x0281, NULL, 0, 12))) hex("  MAC: ", r, 12);
+    if ((r = wl_call(fd, 0x0280, NULL, 0, 72))) hex("  all parameters: ", r, 72);
+    u16 one = 1, zero = 0;
+    wl_call(fd, 0x0204, &one, 2, 6);   /* operation mode 1: DS host, as WD uses */
+    wl_call(fd, 0x0209, &zero, 2, 6);  /* beacon frame type 0 (WD uses 1) */
+    wl_call(fd, 0x020a, &one, 2, 6);   /* answer probe requests */
+    wl_call(fd, 0x0206, &zero, 2, 6);  /* WEP off */
+    wl_call(fd, 0x020f, &zero, 2, 6);  /* open system authentication */
+    wl_call(fd, 0x0303, NULL, 0, 6);   /* DEV Class1, as WD does before starting */
+    struct { u16 len; char ssid[32]; u16 period, dtim, channel, basic, rates, gameinfo; } st =
+        { 9, "DS-Online", 100, 1, chan, 3, 3, 0 };  /* rates: 1 and 2 Mbit/s, what a DS uses */
+    _Static_assert(sizeof st == 46, "Start.request parameters are 46 bytes in WD");
+    wl_call(fd, 0x0009, &st, sizeof st, 6);  /* MLME Start.request */
+    if ((r = wl_call(fd, 0x02c1, NULL, 0, 40))) hex("  SSID now: ", r, 40);
+    if ((r = wl_call(fd, 0x0289, NULL, 0, 8))) hex("  beacon frame type now: ", r, 8);
+    say("  ON AIR at %u ms as DS-Online on channel %d for %d s: look for it on the DS now\n",
+        (unsigned)ticks_to_millisecs(gettime()), chan, secs);
+    sleep(secs);
+    wl_call(fd, 0x0302, NULL, 0, 6);   /* DEV Idle */
+    wl_call(fd, 0x0000, &zero, 2, 6);  /* MLME Reset */
+    say("  off at %u ms\n", (unsigned)ticks_to_millisecs(gettime()));
+    IOS_Close(fd);
+}
+
 int main(int argc, char **argv)
 {
     /* Options, e.g. from wiiload: open | wep, ch=1|7|13, secs=N (quit after N seconds), log=IP:PORT */
@@ -287,7 +341,7 @@ int main(int argc, char **argv)
     argv = targs;
     argc = sizeof targs / sizeof *targs;
 #endif
-    int wep = 0, secs = 0, scripted = 0, modes = 0, sendtest = 0;
+    int wep = 0, secs = 0, scripted = 0, modes = 0, sendtest = 0, wltest = 0;
     char logip[16] = "";
     int logport = 0;
     /* from 0: wiiload sends only the arguments, with no program name in front */
@@ -297,6 +351,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "modes")) modes = 1;
         else if (!strcmp(argv[i], "send")) sendtest = 1;
         else if (!strcmp(argv[i], "sendmodes")) sendtest = 2;
+        else if (!strcmp(argv[i], "wl")) wltest = 1;
         else if (!strcmp(argv[i], "open")) wep = 0;
         else if (!strncmp(argv[i], "ch=", 3)) chan = atoi(argv[i] + 3);
         else if (!strncmp(argv[i], "secs=", 5)) secs = atoi(argv[i] + 5);
@@ -361,6 +416,12 @@ int main(int argc, char **argv)
         else send_test(wep, secs ? secs : 20, DSCommunications);
         if (lock >= 0) NCD_UnlockWirelessDriver(lock);
         say("\nSend test done.\n");
+        goto out;
+    }
+    if (wltest) {
+        wl_test(secs ? secs : 30);
+        if (lock >= 0) NCD_UnlockWirelessDriver(lock);
+        say("\nWL test done.\n");
         goto out;
     }
     if (modes) {

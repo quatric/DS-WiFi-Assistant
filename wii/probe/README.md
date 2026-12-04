@@ -47,13 +47,29 @@ what the DS showed (any network names, error codes such as 51099).
   None of them is an access point with a name.
 - `WD_SendFrame` is refused (0x80008002) in modes 1 to 5, so the app can't send its own named beacon.
 
-So the Wii's stock wireless driver can't be a WFC network. What's left is `WD_CallWL`, which passes
-commands to the Broadcom driver underneath and whose format isn't documented.
+So the Wii's stock wireless driver can't be a WFC network by the normal route.
+
+## What IOS58's WD module does underneath (read from its code)
+
+- WD (`00000056.app` in IOS58) drives the wireless chip through `/dev/wl0` (`00000063.app`). Each command
+  is one `IOS_Ioctl(wl0, 2, buf, size)`: 12 zero bytes, a 16-bit command, the parameter count in
+  halfwords, the parameters, then room for the reply (command, halfword count, result, data).
+- The commands are numbered like the DS's own wireless firmware: `0x0000` reset, `0x0002` scan,
+  `0x0003` join, `0x0009` start as host, `0x0100` send data, `0x0200`-`0x024d` set a parameter,
+  `0x0280`-`0x02cd` read one, `0x0302`-`0x0309` device control (idle, class 1, restart, version).
+- In DS mode, WD hard-codes **beacon frame type 1** (`0x0209`) and fills the 32-byte SSID of the start
+  command (`0x0009`) with the DS game and session IDs. That's why the beacons carry no name.
+- `WD_CallWL` (`0x100c`) is a raw pass-through to `/dev/wl0`, but WD only allows it while it's open in
+  **mode 0**. (Libraries that call `0x100b` "MeasureChannel" are right; that one is a channel measurement.)
+- WD only passes a received data frame (`MA-DATA.Indicate`) up to the app in **mode 3** (station). In
+  mode 0 it drops them. So even if `wl` below puts a named network on the air, a DS's traffic can't reach
+  the app without patching WD (possible from a homebrew app with AHBPROT access, not tried yet).
 
 ## Test options (for wiiload)
 
 `open` / `wep`, `ch=1|7|13`, `secs=N` (quit after N seconds), `log=IP:PORT` (copy every line over UDP),
-`modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon). For example:
+`modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
+up by hand through `WD_CallWL` as an open network named `DS-Online`, for `secs` seconds, default 30). For example:
 `wiiload boot.dol modes wep ch=1 log=192.168.1.10:5555`
 
 ## Building
