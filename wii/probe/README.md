@@ -91,7 +91,7 @@ Sending works (probe 0.6.3): `0x0100` (MA-Data.Request) takes a flags word (0) a
 frame a second (EtherType 0x88b5), and they go out as ordinary data frames from the access point.
 
 A Mac sees the network in a scan but won't join it (CoreWLAN error -3900), with or without the WD patch,
-so it can't stand in for a DS. The `nopatch` option runs `wl` without the patch, for comparison.
+so it can't stand in for a DS.
 
 Why the DS stopped joining: in operation mode 1 (`0x0204`, WD's DS host mode) the beacons carry
 Nintendo's DS tag (vendor element `00:09:bf`), and a DS then treats the network as DS local play, not
