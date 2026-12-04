@@ -13,6 +13,7 @@ import ipaddress
 import os
 import random
 import shutil
+import signal
 import string
 import subprocess
 import sys
@@ -140,6 +141,7 @@ def main():
     old_forward = open("/proc/sys/net/ipv4/ip_forward").read().strip()
     nm = shutil.which("nmcli")
     procs = []
+    signal.signal(signal.SIGTERM, signal.default_int_handler)  # docker stop / systemd / kill: clean up like Ctrl+C
     try:
         if nm:
             run(nm, "device", "set", iface, "managed", "no", check=False)

@@ -57,3 +57,6 @@ sudo /Applications/DS-WiFi-Assistant.app/Contents/Resources/ds-wifi-assistant --
 
 - Mac: `./mac/build.sh` (needs Xcode Command Line Tools: `xcode-select --install`).
 - Releases are built by GitHub Actions when a `v*` tag is pushed.
+- Linux test (no Wi-Fi hardware needed): `./testbed/linux/run.sh` boots a small Debian VM with simulated
+  Wi-Fi radios, starts the WEP hotspot, joins it as a pretend DS, and checks DHCP, YAWFC DNS, internet and cleanup.
+  Needs QEMU (`brew install qemu`) on an Apple Silicon Mac; downloads Debian (433 MB) the first time.
