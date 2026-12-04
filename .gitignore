@@ -1,0 +1,7 @@
+.codesight/
+.DS_Store
+__pycache__/
+mac/ds-wifi-assistant
+mac/DS-WiFi-Assistant.app/
+mac/build/
+*.zip
