@@ -48,4 +48,7 @@ for i in $(seq 1 90); do "${SSH[@]}" true 2>/dev/null && break; printf .; sleep 
 
 scp -q -i "$VM/key" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   "$ROOT/linux/ds_wifi_assistant.py" "$HERE/guest-test.sh" debian@127.0.0.1:/tmp/
-"${SSH[@]}" sudo bash /tmp/guest-test.sh
+status=0; "${SSH[@]}" sudo bash /tmp/guest-test.sh || status=$?
+scp -q -i "$VM/key" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  debian@127.0.0.1:/tmp/gui.png "$VM/window.png" 2>/dev/null && echo "Window screenshot: $VM/window.png"
+exit $status

@@ -7,7 +7,7 @@ app makes one for you.
 | Computer | Network it makes | Needs |
 |---|---|---|
 | **Mac** | Open (no password) | Internet over Ethernet or an iPhone USB cable |
-| **Linux / Raspberry Pi** | WEP | Internet over Ethernet, or a second Wi-Fi adapter |
+| **Linux / Raspberry Pi** | WEP (password) | Internet over Ethernet, or a second Wi-Fi adapter |
 | Windows | Coming soon | |
 
 ## Mac
@@ -31,18 +31,23 @@ Notes:
 
 1. Install the tools it uses (Raspberry Pi OS, Debian, Ubuntu):
    ```bash
-   sudo apt install hostapd dnsmasq iptables
+   sudo apt install hostapd dnsmasq iptables python3-gi gir1.2-gtk-3.0
    ```
-2. Download **ds_wifi_assistant.py** from the [latest release](../../releases/latest) and run it:
+2. Download **ds_wifi_assistant.py** from the [latest release](../../releases/latest) and open it:
    ```bash
-   sudo python3 ds_wifi_assistant.py
+   python3 ~/Downloads/ds_wifi_assistant.py
    ```
-3. Press Enter to accept the suggested network name and WEP key, then on the DS pick the network and type the key.
-4. Press Ctrl+C to stop. Your network settings go back to how they were.
+3. Plug in Ethernet, click **Start Hotspot** and enter your password.
+4. On the DS: **Nintendo WFC Settings > Connection 1 > Search for an Access Point**, pick **DS-Online** and type
+   the WEP key shown in the window. The app remembers the name and key, so you only type it on the DS once.
+5. Click **Stop Hotspot** (or close the window) when you're done. Your network settings go back to how they were.
+
+No desktop (for example a Raspberry Pi over SSH)? Run `sudo python3 ds_wifi_assistant.py`, press Enter to accept
+the suggested name and key, and press Ctrl+C to stop.
 
 Notes:
 - The Wi-Fi adapter that runs the network can't also be your internet connection: use Ethernet or a second (USB) Wi-Fi adapter.
-- Devices get YAWFC's DNS server (95.217.72.119). Use `--dns` for a different one.
+- Devices get YAWFC's DNS server (95.217.72.119); change the **DNS server** box (or use `--dns`) for a different one.
 - hostapd needs WEP support built in. Raspberry Pi OS and Debian have it; if hostapd fails with a WEP error, your distro's build doesn't.
 
 ## Command line (Mac)
@@ -58,5 +63,6 @@ sudo /Applications/DS-WiFi-Assistant.app/Contents/Resources/ds-wifi-assistant --
 - Mac: `./mac/build.sh` (needs Xcode Command Line Tools: `xcode-select --install`).
 - Releases are built by GitHub Actions when a `v*` tag is pushed.
 - Linux test (no Wi-Fi hardware needed): `./testbed/linux/run.sh` boots a small Debian VM with simulated
-  Wi-Fi radios, starts the WEP hotspot, joins it as a pretend DS, and checks DHCP, YAWFC DNS, internet and cleanup.
+  Wi-Fi radios, starts the WEP hotspot, joins it as a pretend DS, and checks DHCP, YAWFC DNS, internet and cleanup, for both
+  the terminal version and the window (it clicks the buttons on a virtual screen).
   Needs QEMU (`brew install qemu`) on an Apple Silicon Mac; downloads Debian (433 MB) the first time.

@@ -18,6 +18,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import threading
 
 SUBNET = "192.168.77"
 YAWFC_DNS = "95.217.72.119"  # YAWFC: points DS online games at working servers
@@ -79,6 +80,10 @@ def internet_interface():
     return words[words.index("dev") + 1] if "dev" in words else None
 
 
+def random_key():
+    return "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(13))
+
+
 def ask(prompt, default):
     answer = input("%s [%s]: " % (prompt, default)).strip()
     return answer or default
@@ -93,9 +98,14 @@ def main():
     p.add_argument("--dns", default=YAWFC_DNS, type=lambda v: str(ipaddress.IPv4Address(v)), help="DNS server devices get (default: YAWFC, %(default)s)")
     p.add_argument("--channel", type=int, default=6, choices=range(1, 12), metavar="1-11")
     p.add_argument("--selftest", action="store_true", help="run built-in checks and exit")
+    p.add_argument("--gui", action="store_true", help="open the window (default when run without sudo on a desktop)")
+    p.add_argument("--stop-on-eof", action="store_true", help=argparse.SUPPRESS)  # used by the window
     a = p.parse_args()
     if a.selftest:
         return selftest()
+    if a.gui or (len(sys.argv) == 1 and os.geteuid() != 0
+                 and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))):
+        return gui()
 
     if os.geteuid() != 0:
         sys.exit("Please run with sudo.")
@@ -115,8 +125,7 @@ def main():
 
     try:
         ssid = check_ssid(a.ssid or ask("Network name", "DS-Online"))
-        key = a.key or ask("WEP key (5/13 chars or 10/26 hex)",
-                           "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(13)))
+        key = a.key or ask("WEP key (5/13 chars or 10/26 hex)", random_key())
         wep_key(key)
     except ValueError as e:
         sys.exit(str(e))
@@ -142,6 +151,8 @@ def main():
     nm = shutil.which("nmcli")
     procs = []
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # docker stop / systemd / kill: clean up like Ctrl+C
+    if a.stop_on_eof:  # the window closes our stdin on Stop, and the OS closes it if the window dies
+        threading.Thread(target=lambda: (sys.stdin.read(), os.kill(os.getpid(), signal.SIGTERM)), daemon=True).start()
     try:
         if nm:
             run(nm, "device", "set", iface, "managed", "no", check=False)
@@ -174,7 +185,6 @@ def main():
     except subprocess.CalledProcessError as e:
         print("Command failed: %s\n%s" % (" ".join(e.cmd), e.output))
     finally:
-        print("\nStopping and restoring network settings...")
         for proc in procs:
             proc.terminate()
             proc.wait()
@@ -186,6 +196,143 @@ def main():
         if nm:
             run(nm, "device", "set", iface, "managed", "yes", check=False)
         shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            print("\nHotspot stopped. Network settings restored.")
+        except OSError:  # the window that was reading our output is gone
+            pass
+
+
+def gui():
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import GLib, Gtk
+    except (ImportError, ValueError):
+        sys.exit("The window needs GTK: sudo apt install python3-gi gir1.2-gtk-3.0\n"
+                 "Or use the terminal version: sudo python3 " + sys.argv[0])
+    import json
+    cfg_path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                            "ds-wifi-assistant.json")
+    try:
+        with open(cfg_path) as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        cfg = {}
+    cfg = {"ssid": "DS-Online", "key": random_key(), "dns": YAWFC_DNS, "channel": 6, **cfg}
+
+    win = Gtk.Window(title="DS-WiFi-Assistant")
+    win.set_default_size(480, 420)
+    win.set_border_width(12)
+    grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+    entries = {}
+    for row, (label, name) in enumerate([("Network name", "ssid"), ("WEP key", "key"), ("DNS server", "dns")]):
+        grid.attach(Gtk.Label(label=label, xalign=1), 0, row, 1, 1)
+        entries[name] = Gtk.Entry(text=str(cfg[name]), hexpand=True)
+        grid.attach(entries[name], 1, row, 1, 1)
+    channel = Gtk.SpinButton.new_with_range(1, 11, 1)
+    channel.set_value(cfg["channel"])
+    grid.attach(Gtk.Label(label="Channel", xalign=1), 0, 3, 1, 1)
+    grid.attach(channel, 1, 3, 1, 1)
+    inputs = list(entries.values()) + [channel]
+    hint = Gtk.Label(xalign=0, wrap=True, label="WEP key: 5 or 13 characters, or 10 or 26 hex digits. "
+                     "DNS: YAWFC, so DS online games reach working servers.")
+    button = Gtk.Button(label="Start Hotspot")
+    status = Gtk.Label(xalign=0, wrap=True, selectable=True,
+                       label="Connect this computer to the internet with Ethernet, then click Start.")
+    log = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+    scroll = Gtk.ScrolledWindow(vexpand=True)
+    scroll.add(log)
+    end_mark = log.get_buffer().create_mark(None, log.get_buffer().get_end_iter(), False)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    for w in (grid, hint, button, status, scroll):
+        box.pack_start(w, w is scroll, w is scroll, 0)
+    win.add(box)
+    state = {"proc": None}
+
+    def append(line):
+        buf = log.get_buffer()
+        buf.insert(buf.get_end_iter(), line)
+        log.scroll_mark_onscreen(end_mark)
+        if "AP-ENABLED" in line:
+            status.set_text("Hotspot is on. On the DS: Nintendo WFC Settings > Connection > Search for an "
+                            "Access Point > %s, key: %s" % (cfg["ssid"], cfg["key"]))
+        elif "A device joined" in line:
+            status.set_text(status.get_text().split("\n")[0] + "\nA device joined!")
+
+    def finished(code):
+        state["proc"] = None
+        button.set_label("Start Hotspot")
+        button.set_sensitive(True)
+        button.grab_focus()  # greying it out during Stop moved keyboard focus away
+        for w in inputs:
+            w.set_sensitive(True)
+        status.set_text({0: "Hotspot off.", 126: "Cancelled.", 127: "Cancelled."}.get(
+            code, "The hotspot stopped with an error; see the details below."))
+
+    def reader(proc):
+        for line in proc.stdout:
+            GLib.idle_add(append, line)
+        GLib.idle_add(finished, proc.wait())
+
+    def start():
+        values = {n: e.get_text().strip() for n, e in entries.items()}
+        try:
+            check_ssid(values["ssid"])
+            wep_key(values["key"])
+            ipaddress.IPv4Address(values["dns"])
+        except ValueError as e:
+            status.set_text(str(e))
+            return
+        cfg.update(values, channel=channel.get_value_as_int())
+        try:
+            os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
+            with open(cfg_path, "w") as f:
+                json.dump(cfg, f)
+        except OSError:
+            pass  # not saving settings isn't worth stopping for
+        cmd = [sys.executable, "-u", os.path.abspath(__file__), "--stop-on-eof", "--ssid", cfg["ssid"],
+               "--key", cfg["key"], "--dns", cfg["dns"], "--channel", str(cfg["channel"])]
+        if os.geteuid() != 0:
+            cmd.insert(0, "pkexec")  # shows the desktop's password prompt
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, universal_newlines=True)
+        except FileNotFoundError:
+            status.set_text("pkexec is missing. Install it (sudo apt install pkexec) or run this with sudo.")
+            return
+        state["proc"] = proc
+        log.get_buffer().set_text("")
+        button.set_label("Stop Hotspot")
+        for w in inputs:
+            w.set_sensitive(False)
+        status.set_text("Starting... enter your password if asked.")
+        threading.Thread(target=reader, args=(proc,), daemon=True).start()
+
+    def stop():
+        proc = state["proc"]
+        if proc:
+            button.set_sensitive(False)
+            status.set_text("Stopping...")
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        return proc
+
+    def on_close(*_):
+        proc = stop()
+        if proc:
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                pass
+        Gtk.main_quit()
+
+    button.connect("clicked", lambda _: stop() if state["proc"] else start())
+    win.connect("destroy", on_close)
+    win.show_all()
+    button.grab_focus()
+    Gtk.main()
 
 
 def selftest():
