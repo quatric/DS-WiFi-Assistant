@@ -110,13 +110,26 @@ bytes, the indication code, its length in halfwords, then the data. Seen while a
 received data: a flags word, then the Ethernet frame (destination, source, EtherType, payload), the same
 form `0x0100` sends. The DS's DHCP Discover arrived this way. So the Wii can carry a DS's traffic both ways.
 
-Next: answer DHCP, ARP and DNS, and pass the DS's traffic to the Internet through the Wii's LAN adapter.
+**Nintendo WFC connection test passes through the Wii (probe 0.8).** While `wl` is on the air the probe is
+a small router for the DS: the Wii is 192.168.88.1 and hands the DS 192.168.88.2 by DHCP, answers ARP, and
+answers DNS itself (WFC and GameSpy names with YAWFC's server, 95.217.72.119, as YAWFC's DNS does;
+other names through the Wii's own DNS, since the test network refused DNS to outside servers). TCP from the
+DS is relayed through the Wii's own connection: the probe ends the DS's connection and opens its own to
+the same address and port. The DS's connection test got `HTTP/1.0 200 OK` with `X-Organization: Nintendo`
+from YAWFC.
+
+One driver quirk: the Wi-Fi driver (`00000063.app`) hands over each message rounded down to a multiple of
+4 bytes, so the last 1 to 3 bytes of a received frame can be missing (zeros); they aren't in WD's buffer
+either. TCP copes: the probe acknowledges only the intact part, leaving a remainder whose resent frame is a
+multiple of 4 long. A cut DNS question gets its type and class (A, IN) back. UDP otherwise isn't relayed yet.
+
+Next: UDP relaying (GameSpy), then a proper app.
 
 ## Test options (for wiiload)
 
 `open` / `wep`, `ch=1|7|13`, `secs=N` (quit after N seconds), `log=IP:PORT` (copy every line over UDP),
-`patch` (patch WD's data check in `wl`; not needed, see above), `op=N` (operation mode for `wl`, default 5), `wlsweep` (start the network with each mode, beacon type and game info length, 3 s each), `notx` (send no test frames in `wl`), `modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
-up by hand through `WD_CallWL` as an open network named `DS-Online` and log what the chip reports, for `secs` seconds, default 30). For example:
+`patch` (patch WD in `wl`: its data check and copy length; not needed, see above), `op=N` (operation mode for `wl`, default 5), `wlsweep` (start the network with each mode, beacon type and game info length, 3 s each), `notx` (send no test frames in `wl`), `modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon), `wl` (mode 0: set the chip
+up by hand through `WD_CallWL` as an open network named `DS-Online` and route a DS's traffic, for `secs` seconds, default 30). For example:
 `wiiload boot.dol modes wep ch=1 log=192.168.1.10:5555`
 
 ## Building
