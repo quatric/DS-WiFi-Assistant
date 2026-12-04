@@ -36,6 +36,26 @@ what the DS showed (any network names, error codes such as 51099).
   runs its connection test, a full DS hotspot app on the Wii is very likely possible.
 - **mode N: (a number 0 or higher)**: that unknown WD mode exists, worth a closer look.
 
+## Findings so far (one Wii, IOS58, Broadcom WL 4.30.47.3, captured with a Mac in monitor mode)
+
+- The Internet keeps working through the LAN adapter while the wireless chip is in DS mode.
+- DS mode (WD mode 1) accepts WEP40 and goes on the air with WEP set, but its beacons have **no network
+  name (SSID) at all**, only Nintendo's DS tag. DS local play finds them; Nintendo WFC's access point
+  search can't list them, and a DS sees nothing there.
+- Modes 0 to 6 all open. Mode 0 won't go on the air. Modes 3 and 4 act as a client: they send probe
+  requests for the station-side network name. Modes 2, 5 and 6 go on the air but send nothing useful.
+  None of them is an access point with a name.
+- `WD_SendFrame` is refused (0x80008002) in modes 1 to 5, so the app can't send its own named beacon.
+
+So the Wii's stock wireless driver can't be a WFC network. What's left is `WD_CallWL`, which passes
+commands to the Broadcom driver underneath and whose format isn't documented.
+
+## Test options (for wiiload)
+
+`open` / `wep`, `ch=1|7|13`, `secs=N` (quit after N seconds), `log=IP:PORT` (copy every line over UDP),
+`modes` (try every WD mode), `send` / `sendmodes` (try sending a named beacon). For example:
+`wiiload boot.dol modes wep ch=1 log=192.168.1.10:5555`
+
 ## Building
 
 `make` (needs devkitPro with devkitPPC and libogc2) makes `DS-WiFi-Probe.zip`.

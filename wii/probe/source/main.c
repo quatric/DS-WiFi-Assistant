@@ -17,22 +17,28 @@
 #include "wd.h"
 
 #define WEP_KEY "abcde"   /* WEP40: 5 characters */
-#define CHANNEL 7         /* a channel WD allows for DS mode (1, 7 or 13) */
 #define STACK 0x8000
 
 static FILE *logf;
+static int chan = 1;  /* a channel WD allows for DS mode; PictoChat's room A is on 1 */
+static s32 udp = -1;  /* log=IP:PORT also sends every line there over UDP, for runs started with wiiload */
+static struct sockaddr_in logto;
+static mutex_t io_lock = LWP_MUTEX_NULL;  /* libogc's network calls aren't safe from two threads at once */
 static volatile int running;
 static volatile int joins, leaves, frames;
 
 static void say(const char *fmt, ...)
 {
     char line[512];
+    LWP_MutexLock(io_lock);
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
     fputs(line, stdout);
     if (logf) { fputs(line, logf); fflush(logf); }
+    if (udp >= 0) net_sendto(udp, line, strlen(line), 0, (struct sockaddr *)&logto, 8);  /* IOS wants 8, not sizeof */
+    LWP_MutexUnlock(io_lock);
 }
 
 static void hex(const char *label, const u8 *p, int n)
@@ -61,7 +67,15 @@ static u32 buttons(void)
 
 /* One HTTP request over the Wii's normal network (the LAN adapter, if that's the
  * connection picked in Wii Settings). Prints the status line or why it failed. */
+static void internet_check_locked(const char *when);
 static void internet_check(const char *when)
+{
+    LWP_MutexLock(io_lock);
+    internet_check_locked(when);
+    LWP_MutexUnlock(io_lock);
+}
+
+static void internet_check_locked(const char *when)
 {
     struct hostent *h = net_gethostbyname("conntest.nintendowifi.net");
     if (!h || !h->h_addr_list || !h->h_addr_list[0]) { say("  Internet %s: DNS lookup FAILED\n", when); return; }
@@ -139,13 +153,157 @@ static void make_beacon(void)
     memcpy(beacon + 0xC, &id_2, 4);
     memcpy(beacon + 0x10, &status, 2);
     memcpy(beacon + 0x12, &rid, 2);
-    beacon[0x14] = 0;  /* room A */
+    beacon[0x14] = chan == 1 ? 0 : chan == 7 ? 1 : 2;  /* PictoChat: room A on 1, B on 7, C on 13 */
     beacon[0x15] = 1;  /* users */
     memcpy(beacon + 0x16, &unk1, 2);
 }
 
+/* For each WD mode: read its settings, give it a network name (the only name field WD has is the
+ * station side's), put it on the air for 6 s and say when, so a capture can be lined up with it. */
+static void sweep_modes(int wep)
+{
+    for (int m = 0; m <= 6; m++) {
+        say("\n== mode %d\n", m);
+        s32 r = WD_Init(m);
+        if (r < 0) { say("  open failed (%d)\n", (int)r); continue; }
+        WD_Config c __attribute__((aligned(32)));
+        memset(&c, 0, sizeof c);
+        u64 all __attribute__((aligned(32))) = 0xFFFFFFFFFFFFFFFFULL;
+        say("  get config: %d\n", (int)WD_GetConfig(&c, all));
+        hex("   ", (u8 *)&c, sizeof c);
+        memset(&c, 0, sizeof c);
+        memcpy(c.essSta.ssid, "DS-Online", 9);
+        c.essSta.ssidLength = 9;
+        c.mpParent.connectionTimeout = 4;
+        c.mpParent.beaconPeriod = 0xC8;
+        c.mpParent.maxNodes = 0xF;
+        c.mpParent.channel = chan;
+        if (wep) {
+            c.essSta.essSta_privacy.mode = c.mpParent.mpParent_privacy.mode = 1;
+            memcpy(c.essSta.essSta_privacy.wep40.key[0], WEP_KEY, 5);
+            memcpy(c.mpParent.mpParent_privacy.wep40.key[0], WEP_KEY, 5);
+        }
+        u64 m1 __attribute__((aligned(32))) = 0x0003007F00150000ULL;  /* host fields + station name, length, privacy */
+        u64 m2 __attribute__((aligned(32))) = 0x0003007F00000000ULL;  /* host fields only, as PictoChat */
+        s32 sr = WD_SetConfig(&c, m1);
+        say("  set config with name: %d\n", (int)sr);
+        if (sr < 0) say("  set config without name: %d\n", (int)WD_SetConfig(&c, m2));
+        if (m == 1) WD_ChangeBeacon((u16)(ticks_to_microsecs(gettick()) / 64), beacon, sizeof beacon);
+        say("  set link state: %d\n", (int)WD_SetLinkState(1));
+        for (int i = 0; i < 1000 && WD_GetLinkState() == 0; i++) usleep(1000);
+        say("  ON AIR at %u ms, link state %d\n", (unsigned)ticks_to_millisecs(gettime()), WD_GetLinkState());
+        sleep(6);
+        WD_SetLinkState(0);
+        for (int i = 0; i < 1000 && WD_GetLinkState() == 1; i++) usleep(1000);
+        say("  off at %u ms\n", (unsigned)ticks_to_millisecs(gettime()));
+        WD_Deinit();
+        usleep(500000);
+    }
+}
+
+/* Mode 1 is up as DS host. Try WD_SendFrame with a hand-made beacon that has a network name, in a few
+ * layouts, and say when each is sent: a capture shows which layout (if any) reaches the air. */
+static u8 frame[256] __attribute__((aligned(32)));
+static int make_named_beacon(const u8 *mac, int wep)
+{
+    static const u8 tail[] = { 0x01, 4, 0x82, 0x84, 0x8b, 0x96, 0x03, 1, 0 };
+    int n = 0;
+    memset(frame, 0, sizeof frame);
+    frame[n++] = 0x80; frame[n++] = 0;          /* beacon */
+    n += 2;                                     /* duration */
+    memset(frame + n, 0xff, 6); n += 6;         /* to everyone */
+    memcpy(frame + n, mac, 6); n += 6;          /* from the Wii */
+    memcpy(frame + n, mac, 6); n += 6;          /* network id = the Wii's MAC, like its DS beacons */
+    n += 2;                                     /* sequence */
+    n += 8;                                     /* timestamp */
+    frame[n++] = 0x64; frame[n++] = 0;          /* every 100 TU (little endian on air) */
+    frame[n++] = wep ? 0x31 : 0x21; frame[n++] = 0;  /* ESS, short preamble, + privacy for WEP */
+    frame[n++] = 0; frame[n++] = 9; memcpy(frame + n, "DS-Online", 9); n += 9;
+    memcpy(frame + n, tail, sizeof tail); n += sizeof tail;
+    frame[n - 1] = chan;
+    return n;
+}
+
+static void send_test(int wep, int secs, int mode)
+{
+    s32 r = WD_Init(mode);
+    if (r < 0) { say("  WD_Init failed (%d)\n", (int)r); return; }
+    WDInfo info __attribute__((aligned(32)));
+    memset(&info, 0, sizeof info);
+    WD_GetInfo(&info);
+    WD_Config c __attribute__((aligned(32)));
+    memset(&c, 0, sizeof c);
+    c.mpParent.connectionTimeout = 4;
+    c.mpParent.beaconPeriod = 0xC8;
+    c.mpParent.maxNodes = 0xF;
+    c.mpParent.channel = chan;
+    if (wep) {
+        c.mpParent.mpParent_privacy.mode = 1;
+        memcpy(c.mpParent.mpParent_privacy.wep40.key[0], WEP_KEY, 5);
+    }
+    u64 m __attribute__((aligned(32))) = 0x0003007F00000000ULL;
+    say("  set config: %d\n", (int)WD_SetConfig(&c, m));
+    make_beacon();
+    WD_ChangeBeacon((u16)(ticks_to_microsecs(gettick()) / 64), beacon, sizeof beacon);
+    WD_SetLinkState(1);
+    for (int i = 0; i < 1000 && WD_GetLinkState() == 0; i++) usleep(1000);
+    say("  DS host on air, link state %d\n", WD_GetLinkState());
+    running = 1;
+    lwp_t rt, nt;
+    LWP_CreateThread(&rt, recv_main, NULL, recv_stack, STACK, 0x50);
+    LWP_CreateThread(&nt, note_main, NULL, note_stack, STACK, 0x50);
+    int n = make_named_beacon(info.MAC, wep);
+    /* 1: the whole 802.11 frame   2: without the 24-byte header   3: header without the 2-byte frame control */
+    struct { const char *name; int off; } v[] = { { "whole frame", 0 }, { "body only", 24 }, { "no frame control", 2 } };
+    for (int k = 0; k < 3; k++) {
+        s32 first = 0;
+        say("  layout %d (%s): sending 30 at %s\n", k + 1, v[k].name, "100 ms");
+        for (int i = 0; i < 30; i++) {
+            s32 rr = WD_SendFrame(frame + v[k].off, n - v[k].off);
+            if (i == 0) first = rr;
+            usleep(100000);
+        }
+        say("  layout %d returned %d\n", k + 1, (int)first);
+        sleep(1);
+    }
+    say("  staying on air for %d s with layout 1 every 100 ms: look for DS-Online on the DS now\n", secs);
+    u64 t0 = gettime();
+    while (ticks_to_secs(gettime() - t0) < (u32)secs) {
+        WD_SendFrame(frame, n);
+        usleep(100000);
+    }
+    running = 0;
+    WD_SetLinkState(0);
+    say("  done: %d joined, %d frames\n", joins, frames);
+    WD_Deinit();
+}
+
 int main(int argc, char **argv)
 {
+    /* Options, e.g. from wiiload: open | wep, ch=1|7|13, secs=N (quit after N seconds), log=IP:PORT */
+    LWP_MutexInit(&io_lock, true);
+#ifdef AUTOTEST_ARGS  /* Dolphin can't pass arguments */
+    char *targs[] = { AUTOTEST_ARGS };
+    argv = targs;
+    argc = sizeof targs / sizeof *targs;
+#endif
+    int wep = 0, secs = 0, scripted = 0, modes = 0, sendtest = 0;
+    char logip[16] = "";
+    int logport = 0;
+    /* from 0: wiiload sends only the arguments, with no program name in front */
+    for (int i = 0; i < argc; i++) {
+        int known = 1;
+        if (!strcmp(argv[i], "wep")) wep = 1;
+        else if (!strcmp(argv[i], "modes")) modes = 1;
+        else if (!strcmp(argv[i], "send")) sendtest = 1;
+        else if (!strcmp(argv[i], "sendmodes")) sendtest = 2;
+        else if (!strcmp(argv[i], "open")) wep = 0;
+        else if (!strncmp(argv[i], "ch=", 3)) chan = atoi(argv[i] + 3);
+        else if (!strncmp(argv[i], "secs=", 5)) secs = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "log=", 4)) sscanf(argv[i] + 4, "%15[0-9.]:%d", logip, &logport);
+        else known = 0;
+        scripted |= known;
+    }
     VIDEO_Init();
     GXRModeObj *rmode = VIDEO_GetPreferredMode(NULL);
     void *xfb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
@@ -168,13 +326,26 @@ int main(int argc, char **argv)
     s32 r = -1;
     for (int i = 0; i < 3 && r < 0; i++) r = if_config(ip, mask, gw, true);
     if (r < 0) say("  No connection (%d). The rest still runs.\n", (int)r);
-    else { say("  IP %s, gateway %s\n", ip, gw); internet_check("before hosting"); }
+    else {
+        if (logip[0] && logport > 0) {
+            udp = net_socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+            memset(&logto, 0, sizeof logto);
+            logto.sin_family = AF_INET;
+            logto.sin_port = htons(logport);
+            inet_aton(logip, &logto.sin_addr);
+            say("DS-WiFi-Probe %s: log copy to %s:%d\n", APP_VERSION, logip, logport);
+        }
+        say("  IP %s, gateway %s\n", ip, gw);
+        internet_check("before hosting");
+    }
 
-    say("\nPress A: WEP network (key %s)    1 / Y: open network    HOME: quit\n", WEP_KEY);
-    u32 b = 0;
-    while (!(b = buttons())) VIDEO_WaitVSync();
-    if (b & 4) goto out;
-    int wep = (b & 1) != 0;
+    if (!scripted) {
+        say("\nPress A: WEP network (key %s)    1 / Y: open network    HOME: quit\n", WEP_KEY);
+        u32 b = 0;
+        while (!(b = buttons())) VIDEO_WaitVSync();
+        if (b & 4) goto out;
+        wep = (b & 1) != 0;
+    }
 
     say("\n2. Taking the wireless chip\n");
     u32 kdout = 0;
@@ -183,6 +354,22 @@ int main(int argc, char **argv)
     int lock = -1;
     for (int i = 0; i < 6 && lock < 0; i++) { lock = NCD_LockWirelessDriver(); if (lock < 0) usleep(100000); }
     say("  NCD lock: %d\n", lock);
+
+    if (sendtest) {
+        if (sendtest > 1)  /* sendmodes: a short try in every mode that goes on the air */
+            for (int md = 1; md <= 6; md++) { say("\n== send in mode %d\n", md); send_test(wep, 3, md); usleep(500000); }
+        else send_test(wep, secs ? secs : 20, DSCommunications);
+        if (lock >= 0) NCD_UnlockWirelessDriver(lock);
+        say("\nSend test done.\n");
+        goto out;
+    }
+    if (modes) {
+        make_beacon();
+        sweep_modes(wep);
+        if (lock >= 0) NCD_UnlockWirelessDriver(lock);
+        say("\nSweep done.\n");
+        goto out;
+    }
 
     say("\n3. Which WD modes open (1 = DS, 3 = AOSS scan; the rest are unknown)\n  ");
     for (int m = 0; m <= 6; m++) {
@@ -193,7 +380,7 @@ int main(int argc, char **argv)
     }
     say("\n");
 
-    say("\n4. DS host mode, %s, channel %d\n", wep ? "WEP40 key " WEP_KEY : "open", CHANNEL);
+    say("\n4. DS host mode, %s, channel %d\n", wep ? "WEP40 key " WEP_KEY : "open", chan);
     r = WD_Init(DSCommunications);
     if (r < 0) { say("  WD_Init FAILED (%d)\n", (int)r); goto wait_quit; }
     WDInfo info __attribute__((aligned(32)));
@@ -215,7 +402,7 @@ int main(int argc, char **argv)
         conf.mpParent.beaconPeriod = 0xC8;
         conf.mpParent.maxNodes = 0xF;
         conf.mpParent.authAlgorithm = 0;  /* open system: what the DS uses with WEP */
-        conf.mpParent.channel = CHANNEL;
+        conf.mpParent.channel = chan;
         if (wep) {
             conf.mpParent.mpParent_privacy.mode = 1;
             conf.mpParent.mpParent_privacy.wep40.keyId = 0;
@@ -245,13 +432,17 @@ int main(int argc, char **argv)
     if (r >= 0 && ip[0]) internet_check("while hosting");
 
     say("\n5. Now on the DS:\n"
-        "  - PictoChat: Chat Room A should be listed (proves the Wii is broadcasting).\n"
+        "  - PictoChat: Chat Room %c should be listed (proves the Wii is broadcasting).\n"
         "  - Nintendo WFC Settings > Connection 1 > Search for an Access Point:\n"
         "    is there a network? What's it called? Pick it%s and Test Connection.\n"
         "  JOINED / FRAME lines below are what we're looking for. HOME quits.\n\n",
-        wep ? " (WEP key " WEP_KEY ")" : "");
-    u64 last = gettime();
-    while (!(buttons() & 4)) {
+        'A' + beacon[0x14], wep ? " (WEP key " WEP_KEY ")" : "");
+    u64 start = gettime(), last = start, refreshed = start;
+    while (!(buttons() & 4) && !(secs && ticks_to_secs(gettime() - start) >= (u32)secs)) {
+        if (ticks_to_millisecs(gettime() - refreshed) >= 200) {  /* like PictoChat's DS Room */
+            refreshed = gettime();
+            WD_ChangeBeacon((u16)(ticks_to_microsecs(gettick()) / 64), beacon, sizeof beacon);
+        }
         if (ticks_to_secs(gettime() - last) >= 30) {
             last = gettime();
             say("  ...%d joined, %d left, %d frames so far\n", joins, leaves, frames);
