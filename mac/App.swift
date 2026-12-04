@@ -96,7 +96,7 @@ struct ContentView: View {
                 Picker("Channel", selection: $channel) {
                     ForEach(1...11, id: \.self) { Text("\($0)").tag($0) }
                 }
-                TextField("DNS server (optional)", text: $dns, prompt: Text("Use the Mac's"))
+                TextField("DNS server", text: $dns, prompt: Text("95.217.72.119 (YAWFC)"))
             }
             .disabled(hotspot.running)
 

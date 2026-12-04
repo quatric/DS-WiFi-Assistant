@@ -9,6 +9,7 @@ Needs: hostapd (with WEP support), dnsmasq, iptables, iproute2, and a Wi-Fi card
 The Wi-Fi card used for the hotspot must NOT be the one giving you internet (use Ethernet or a 2nd USB Wi-Fi).
 """
 import argparse
+import ipaddress
 import os
 import random
 import shutil
@@ -18,6 +19,7 @@ import sys
 import tempfile
 
 SUBNET = "192.168.77"
+YAWFC_DNS = "95.217.72.119"  # YAWFC: points DS online games at working servers
 TOOLS = ["hostapd", "dnsmasq", "iptables", "ip"]
 
 
@@ -44,6 +46,7 @@ def hostapd_conf(iface, ssid, key, channel):
         "hw_mode=g",  # 2.4 GHz with 802.11b rates, which is all the DS speaks
         "channel=%d" % channel,
         "auth_algs=3",
+        "wmm_enabled=0",  # the DS predates WMM; known-working DS hotspots turn it off
         "wpa=0",
         "wep_default_key=0",
         "wep_key0=" + wep_key(key),
@@ -51,11 +54,12 @@ def hostapd_conf(iface, ssid, key, channel):
     ])
 
 
-def dnsmasq_conf(iface):
+def dnsmasq_conf(iface, dns):
     return "\n".join([
         "interface=" + iface,
         "bind-interfaces",
         "dhcp-range=%s.10,%s.100,12h" % (SUBNET, SUBNET),
+        "dhcp-option=6," + dns,
         "",
     ])
 
@@ -85,6 +89,7 @@ def main():
     p.add_argument("--key", help="WEP key: 5/13/16 characters or 10/26/32 hex digits")
     p.add_argument("--wifi", help="Wi-Fi interface to host the hotspot on (default: auto)")
     p.add_argument("--internet", help="interface that has internet (default: auto)")
+    p.add_argument("--dns", default=YAWFC_DNS, type=lambda v: str(ipaddress.IPv4Address(v)), help="DNS server devices get (default: YAWFC, %(default)s)")
     p.add_argument("--channel", type=int, default=6, choices=range(1, 12), metavar="1-11")
     p.add_argument("--selftest", action="store_true", help="run built-in checks and exit")
     a = p.parse_args()
@@ -119,7 +124,7 @@ def main():
     with open(os.path.join(tmp, "hostapd.conf"), "w") as f:
         f.write(hostapd_conf(iface, ssid, key, a.channel))
     with open(os.path.join(tmp, "dnsmasq.conf"), "w") as f:
-        f.write(dnsmasq_conf(iface))
+        f.write(dnsmasq_conf(iface, a.dns))
 
     nat = [
         ["-t", "nat", "POSTROUTING", "-o", upstream, "-j", "MASQUERADE"],
@@ -200,7 +205,9 @@ def selftest():
             pass
     conf = hostapd_conf("wlan1", "DS", "abcde", 6)
     assert "wep_key0=\"abcde\"" in conf and "wpa=0" in conf and "channel=6" in conf
-    assert "dhcp-range=192.168.77.10" in dnsmasq_conf("wlan1")
+    dconf = dnsmasq_conf("wlan1", YAWFC_DNS)
+    assert "dhcp-range=192.168.77.10" in dconf and "dhcp-option=6,95.217.72.119" in dconf
+    assert "wmm_enabled=0" in conf
     print("selftest ok")
 
 

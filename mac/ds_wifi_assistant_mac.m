@@ -15,6 +15,7 @@ static NSString *const kSubnet = @"192.168.77";
 static NSString *const kBootpd = @"/etc/bootpd.plist";
 static NSString *const kAnchor = @"com.apple/ds-wifi-assistant";
 static NSString *const kCreator = @"ds-wifi-assistant";
+// Default DNS is YAWFC (95.217.72.119), which points DS online games at working servers.
 static const long kSecurityOpen = 0x2;  // CoreWiFi security bit; WEP bits (0x4, 0x8) are rejected by airportd's hotspot code
 static volatile sig_atomic_t gStop = 0;
 
@@ -97,7 +98,7 @@ static void onSignal(int sig) { (void)sig; gStop = 1; }
 
 int main(int argc, char **argv) { @autoreleasepool {
   setvbuf(stdout, NULL, _IOLBF, 0);  // show status lines right away even when output goes to a file
-  NSString *ssid = @"DS-Online", *dns = nil, *heartbeat = nil; long channel = 6;
+  NSString *ssid = @"DS-Online", *dns = @"95.217.72.119", *heartbeat = nil; long channel = 6;
   for (int i = 1; i < argc; i++) {
     NSString *a = @(argv[i]), *v = i + 1 < argc ? @(argv[i + 1]) : nil;
     if ([a isEqual:@"--selftest"]) return selftest();
@@ -110,7 +111,7 @@ int main(int argc, char **argv) { @autoreleasepool {
   NSData *ssidData = [ssid dataUsingEncoding:NSUTF8StringEncoding];
   if (ssidData.length < 1 || ssidData.length > 32) { fprintf(stderr, "Network name must be 1-32 characters.\n"); return 2; }
   if (channel < 1 || channel > 11) { fprintf(stderr, "Channel must be 1-11.\n"); return 2; }
-  if (dns && !isIPv4(dns)) { fprintf(stderr, "--dns must be an IPv4 address.\n"); return 2; }
+  if (!isIPv4(dns)) { fprintf(stderr, "--dns must be an IPv4 address.\n"); return 2; }
   if (geteuid() != 0) { fprintf(stderr, "Please run with sudo.\n"); return 1; }
 
   CWInterface *wifi = [[CWWiFiClient sharedWiFiClient] interface];
@@ -120,10 +121,6 @@ int main(int argc, char **argv) { @autoreleasepool {
     fprintf(stderr, "Your Mac's internet has to come from Ethernet or an iPhone over USB, because the Wi-Fi\n"
                     "card will be busy running the hotspot. Plug one in and try again.\n");
     return 1;
-  }
-  if (!dns) {
-    dns = sh(@"scutil --dns | awk '/nameserver\\[0\\]/{print $3; exit}'");
-    if (!isIPv4(dns)) dns = @"1.1.1.1";
   }
   CWChannel *ch = nil;
   for (CWChannel *c in wifi.supportedWLANChannels)

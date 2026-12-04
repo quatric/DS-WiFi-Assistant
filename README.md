@@ -23,7 +23,8 @@ app makes one for you.
 
 Notes:
 - The network is open while it's on, so anyone nearby can use it. Turn it off when you're done playing.
-- Want a custom DNS server for an online service? Put it in the **DNS server** box before starting.
+- Devices get YAWFC's DNS server (95.217.72.119) so DS online games reach working servers.
+  To use a different service, put its DNS server in the **DNS server** box before starting.
 - This uses a part of macOS that Apple doesn't document, so a future macOS update could break it.
 
 ## Linux / Raspberry Pi
@@ -41,6 +42,7 @@ Notes:
 
 Notes:
 - The Wi-Fi adapter that runs the network can't also be your internet connection: use Ethernet or a second (USB) Wi-Fi adapter.
+- Devices get YAWFC's DNS server (95.217.72.119). Use `--dns` for a different one.
 - hostapd needs WEP support built in. Raspberry Pi OS and Debian have it; if hostapd fails with a WEP error, your distro's build doesn't.
 
 ## Command line (Mac)
