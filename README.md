@@ -61,7 +61,9 @@ Notes:
 The Wii's own Wi-Fi makes the network for the DS, so the Wii itself needs a wired connection: the
 **Wii LAN Adapter** (or a compatible USB Ethernet adapter). It can't share a Wi-Fi connection.
 
-1. Plug the LAN adapter into the Wii and set it up in **Wii Settings > Internet > Connection Settings** (Wired Connection).
+1. Plug the LAN adapter into the Wii and set it up in **Wii Settings > Internet > Connection Settings** (Wired Connection),
+   then make that connection the selected one. If the Wii is set to a Wi-Fi connection, the DS gets error 51200;
+   the app tells you to switch.
 2. Download **DS-WiFi-Assistant-Wii.zip** from the [latest release](../../releases/latest) and unzip it to the root of
    your SD card (or USB drive), so you have `apps/DS-WiFi-Assistant/boot.dol`.
 3. Open **DS-WiFi-Assistant** from the Homebrew Channel. It shows the steps for the DS on screen.

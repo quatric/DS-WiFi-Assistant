@@ -28,6 +28,27 @@ static void at(int row, const char *fmt, ...)
     printf("\x1b[%d;0H%-70s", row, line);  /* padded, so a shorter line covers a longer one */
 }
 
+/* The Wii's chosen connection in config.dat (3 slots of 2332 bytes after an 8-byte header; flags byte
+   first: bit 7 = selected, bit 0 = wired). 1 if it's wireless, 0 if wired, -1 if unknown. A wireless
+   connection takes the chip the DS network needs, and the DS gets 51200. */
+static int uses_wifi(void)
+{
+    static u8 cfg[7008] __attribute__((aligned(32)));
+    int r = -1;
+    if (ISFS_Initialize() < 0) return -1;
+    s32 fd = ISFS_Open("/shared2/sys/net/02/config.dat", ISFS_OPEN_READ);
+    if (fd >= 0) {
+        if (ISFS_Read(fd, cfg, 7004) == 7004)
+            for (int i = 0; i < 3; i++) {
+                u8 f = cfg[8 + i * 2332];
+                if (f & 0x80) { r = !(f & 1); break; }
+            }
+        ISFS_Close(fd);
+    }
+    ISFS_Deinitialize();
+    return r;
+}
+
 static void wait_home(void)
 {
     at(26, "Press HOME to return to the Homebrew Channel.");
@@ -57,6 +78,16 @@ int main(int argc, char **argv)
 
     printf("\x1b[2J");
     at(2, "DS-WiFi-Assistant for Wii %s", APP_VERSION);
+    if (uses_wifi() == 1) {
+        at(4, "Your Wii is set to go online over Wi-Fi, but its Wi-Fi is needed");
+        at(5, "for the DS network. Use a wired connection instead:");
+        at(7, " 1. Plug the Wii LAN Adapter into a USB port on the back of the Wii.");
+        at(8, " 2. Go to Wii Settings > Internet > Connection Settings.");
+        at(9, " 3. Pick an empty connection, choose Wired Connection, and run the test.");
+        at(10, " 4. Select that connection, then open this app again.");
+        wait_home();
+        return 0;
+    }
     at(4, "Connecting to the Internet...");
     char ip[16] = "", mask[16] = "", gw[16] = "";
     s32 r = if_config(ip, mask, gw, true);
