@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+    <name>DS-WiFi-Assistant</name>
+    <coder>quatric</coder>
+    <version>1.1.0</version>
+    <short_description>Get your Nintendo DS online through your Wii</short_description>
+    <long_description>Turns the Wii into a Wi-Fi network your Nintendo DS can join, sharing the Wii's wired Internet connection (Wii LAN Adapter needed) so DS games reach Nintendo WFC replacement servers such as YAWFC. On the DS, set up a connection by hand: SSID DS-Online, no WEP key. Leave the app running while you play; press HOME to turn the network off.</long_description>
+    <ahb_access/>
+</app>

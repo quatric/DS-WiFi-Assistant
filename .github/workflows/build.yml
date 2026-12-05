@@ -23,7 +23,27 @@ jobs:
           name: DS-WiFi-Probe-Wii
           path: wii/probe/apps
 
+  wii:
+    runs-on: ubuntu-latest
+    container: ghcr.io/extremscorner/libogc2:latest
+    steps:
+      - name: Install git and zip (checkout needs git for the submodules)
+        run: command -v git >/dev/null && command -v zip >/dev/null || (apt-get update -qq && apt-get install -y -qq git zip)
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Version matches the tag (the update check compares against it)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: grep -q "<version>${GITHUB_REF_NAME#v}</version>" wii/meta.xml
+      - name: Build the Wii app
+        run: make -C wii package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DS-WiFi-Assistant-Wii
+          path: wii/DS-WiFi-Assistant-Wii.zip
+
   build:
+    needs: wii
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +71,10 @@ jobs:
           ditto -c -k --keepParent mac/DS-WiFi-Assistant.app DS-WiFi-Assistant-macOS.zip
           cp linux/ds_wifi_assistant.py .
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: DS-WiFi-Assistant-Wii
+
       - uses: actions/upload-artifact@v4
         with:
           name: DS-WiFi-Assistant
@@ -63,5 +87,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" DS-WiFi-Assistant-macOS.zip ds_wifi_assistant.py \
+          gh release create "$GITHUB_REF_NAME" DS-WiFi-Assistant-macOS.zip ds_wifi_assistant.py DS-WiFi-Assistant-Wii.zip \
             --title "DS-WiFi-Assistant $GITHUB_REF_NAME" --generate-notes --draft

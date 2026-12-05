@@ -265,10 +265,9 @@ static void ds_dns(const u8 *smac, const u8 *server, const u8 *sip, u16 sport, c
     int qtype = q[qend - 4] << 8 | q[qend - 3];
     if (!qtype) qtype = 1;  /* cut off by the driver (see ind_main); the DS only asks for addresses */
     u32 a = 0;
-    const char *how = "Wii's DNS";
     int wfc = 0;
     for (unsigned i = 0; i < sizeof wfc_names / sizeof *wfc_names; i++) wfc |= ends_with(name, wfc_names[i]);
-    if (wfc) { inet_aton(DNS_UP, (struct in_addr *)&a); how = "YAWFC"; }
+    if (wfc) inet_aton(DNS_UP, (struct in_addr *)&a);
     else if (qtype == 1) {
         LWP_MutexLock(io_lock);
         struct hostent *h = net_gethostbyname(name);
@@ -291,8 +290,6 @@ static void ds_dns(const u8 *smac, const u8 *server, const u8 *sip, u16 sport, c
         if (qtype == 1) ans[3] = 0x83;  /* no such name */
     }
     ds_udp(smac, server, 53, sip, sport, ans, len);
-    const u8 *b = (const u8 *)&a;
-    say("  DNS %s (type %d): %d.%d.%d.%d from %s\n", name, qtype, b[0], b[1], b[2], b[3], how);
 }
 
 /* TCP from the DS, relayed through the Wii's own connection: the Wii ends the DS's connection itself and

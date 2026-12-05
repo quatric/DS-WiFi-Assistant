@@ -9,7 +9,7 @@ app makes one for you.
 | **Mac** | Open (no password) | Internet over Ethernet or an iPhone USB cable |
 | **Linux / Raspberry Pi** | WEP (password) | Internet over Ethernet, or a second Wi-Fi adapter |
 | Windows | Coming soon | |
-| Wii (experimental) | Testing: see [wii/probe](wii/probe) | The Wii LAN Adapter |
+| **Wii** | Open (no password) | The Wii LAN Adapter (wired internet) |
 
 ## Mac
 
@@ -56,6 +56,28 @@ Notes:
 - hostapd needs WEP support built in. Raspberry Pi OS and Debian have it; if hostapd fails with a WEP error, your distro's build doesn't.
 - When a new version is out, the window offers to update itself when it opens.
 
+## Wii
+
+The Wii's own Wi-Fi makes the network for the DS, so the Wii itself needs a wired connection: the
+**Wii LAN Adapter** (or a compatible USB Ethernet adapter). It can't share a Wi-Fi connection.
+
+1. Plug the LAN adapter into the Wii and set it up in **Wii Settings > Internet > Connection Settings** (Wired Connection).
+2. Download **DS-WiFi-Assistant-Wii.zip** from the [latest release](../../releases/latest) and unzip it to the root of
+   your SD card (or USB drive), so you have `apps/DS-WiFi-Assistant/boot.dol`.
+3. Open **DS-WiFi-Assistant** from the Homebrew Channel. It shows the steps for the DS on screen.
+4. On the DS: **Nintendo WFC Settings > Nintendo Wi-Fi Connection Settings**, pick an empty connection, then
+   **Manual Setup**:
+   - **SSID**: `DS-Online`
+   - **WEP Key**: leave blank
+   - **IP Address** and **DNS**: Auto-obtain
+   
+   Save, and let the DS run the connection test.
+5. Leave the app running while you play. Press **HOME** on the Wii Remote to turn the network off.
+
+Notes:
+- The DS gets YAWFC's server (95.217.72.119) for Nintendo WFC, so online games reach working servers.
+- When a new version is out, the app offers to update itself when it opens.
+
 ## Command line (Mac)
 
 The app runs a small command-line tool you can also use directly:
@@ -67,6 +89,8 @@ sudo /Applications/DS-WiFi-Assistant.app/Contents/Resources/ds-wifi-assistant --
 ## Building
 
 - Mac: `./mac/build.sh` (needs Xcode Command Line Tools: `xcode-select --install`).
+- Wii: `git submodule update --init`, then `make -C wii package` (needs devkitPro with devkitPPC and libogc2).
+  [wii/probe](wii/probe) has the research tool and notes on how the Wii's DS wireless mode was made to work.
 - Releases are built by GitHub Actions when a `v*` tag is pushed.
 - Linux test (no Wi-Fi hardware needed): `./testbed/linux/run.sh` boots a small Debian VM with simulated
   Wi-Fi radios, starts the WEP hotspot, joins it as a pretend DS, and checks DHCP, YAWFC DNS, internet and cleanup, for both

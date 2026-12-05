@@ -8,3 +8,8 @@ mac/build/
 testbed/linux/.vm/
 wii/probe/build/
 wii/probe/apps/
+wii/build/
+wii/dist/
+wii/*.dol
+wii/*.elf
+.codesight/
