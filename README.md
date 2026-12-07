@@ -11,6 +11,12 @@ app makes one for you.
 | Windows | Coming soon | |
 | **Wii** | Open (no password) | The Wii LAN Adapter (wired internet) |
 
+## Other devices
+The network isn't tied to the DS: it's an ordinary hotspot, so any device that can join an open (Mac, Wii) or WEP
+(Linux) network can use it, such as a DSi, a 3DS, or an older phone or laptop. Nothing filters by device, and up to 91
+devices get an address. Newer phones and computers often hide or refuse open and WEP networks. If a device can't
+see it, that's the device, not the app.
+
 ## Mac
 
 Runs on OS X 10.9 Mavericks and later, on Intel and Apple Silicon Macs.
