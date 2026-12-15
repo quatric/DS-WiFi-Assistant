@@ -86,6 +86,20 @@ Notes:
 - The DS gets YAWFC's server (95.217.72.119) for Nintendo WFC, so online games reach working servers.
 - When a new version is out, the app offers to update itself when it opens.
 
+## Crash reports
+If the Mac app or the Linux script crashes, an anonymous report goes to the developer's [Sentry](https://sentry.io) so the
+crash can be fixed: what went wrong and where in the program, the version, and the name and version of the operating system
+and the type of computer. It never includes your network name, WEP key, addresses, user name or anything you typed, and
+nothing is sent when nothing crashed. Sentry's servers note the country and city a report came from; the address itself is
+not stored.
+- **Mac**: the app leaves a few lines in the temporary folder when it crashes, and sends them the next time it opens, with the
+  `curl` that comes with macOS (so it works on OS X 10.9 and later, and does nothing on a Mac that can't reach Sentry).
+- **Linux**: the script reports an unexpected error as it stops. It uses only Python's standard library.
+- **Wii**: sends nothing.
+
+To switch it off, set the environment variable `DO_NOT_TRACK=1` (or `NO_CRASH_REPORT=1`) before opening the app (on a Mac, `launchctl setenv DO_NOT_TRACK 1` in Terminal
+does it for apps opened from the Finder), or run the Linux script with `--no-crash-report`. The code is `mac/crashreport.h` and the top of `linux/ds_wifi_assistant.py`.
+
 ## Command line (Mac)
 
 The app runs a small command-line tool you can also use directly:

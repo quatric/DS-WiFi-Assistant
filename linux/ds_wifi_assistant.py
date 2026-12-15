@@ -9,6 +9,7 @@ Needs: hostapd (with WEP support), dnsmasq, iptables, iproute2, and a Wi-Fi card
 The Wi-Fi card used for the hotspot must NOT be the one giving you internet (use Ethernet or a 2nd USB Wi-Fi).
 """
 import argparse
+import errno
 import ipaddress
 import os
 import random
@@ -21,11 +22,119 @@ import sys
 import tempfile
 import threading
 
-VERSION = "1.1.1"  # keep in step with mac/build.sh; CI checks both against the release tag
+VERSION = "1.1.2"  # keep in step with mac/build.sh; CI checks both against the release tag
 REPO = "https://github.com/quatric/DS-WiFi-Assistant"
 SUBNET = "192.168.77"
 YAWFC_DNS = "95.217.72.119"  # YAWFC: points DS online games at working servers
 TOOLS = ["hostapd", "dnsmasq", "iptables", "ip"]
+
+
+# ---- Crash reports -----------------------------------------------------------------------------------------------
+# If the script stops on an error nobody planned for, an anonymous report goes to the developer's Sentry: the error, where
+# in the script it happened, the script's version, and the name and version of the operating system and Python. Never the
+# network name, key, addresses or your user name. It uses only the standard library, can't make the script fail, and gives
+# up after a few seconds. --no-crash-report, DO_NOT_TRACK=1 or NO_CRASH_REPORT=1 turns it off.
+SENTRY_DSN = "https://fc27249bbbb578247ae831a8e4125d2c@o107347.ingest.us.sentry.io/4512606801559552"
+_hidden = []
+_reported = []
+
+
+def hide(*values):
+    """Words that must never leave this computer (the network name and key); reports have them removed."""
+    _hidden.extend(v for v in values if isinstance(v, str) and len(v) >= 3)
+
+
+def scrub(text):
+    for v in sorted(_hidden, key=len, reverse=True):
+        text = text.replace(v, "***")
+    text = re.sub(r"(/home|/Users)/[^/\s:'\"]+", r"\1/~", text)
+    text = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "x.x.x.x", text)
+    text = re.sub(r"(?i)\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b", "xx:xx:xx:xx:xx:xx", text)
+    return text[:500]
+
+
+def crash_event(exc_type, exc, tb):
+    import platform
+    import time
+    import traceback
+    import uuid
+    mine = os.path.abspath(__file__)
+    frames = []
+    for fname, line, func, _text in traceback.extract_tb(tb)[-40:]:  # oldest call first, as Sentry wants it
+        inapp = os.path.abspath(fname) == mine
+        frames.append({"filename": os.path.basename(fname), "function": func, "lineno": line, "in_app": inapp})
+    return {
+        "event_id": uuid.uuid4().hex,
+        "timestamp": time.time(),
+        "platform": "python",
+        "level": "fatal",
+        "release": "DS-WiFi-Assistant@" + VERSION,
+        "environment": "production",
+        "tags": {"component": "linux"},
+        "contexts": {"os": {"name": platform.system(), "version": platform.release()},
+                     "runtime": {"name": "CPython", "version": platform.python_version()},
+                     "device": {"arch": platform.machine()}},
+        "sdk": {"name": "ds-wifi-assistant.stdlib", "version": VERSION, "settings": {"infer_ip": "never"}},  # no IP address
+        "exception": {"values": [{"type": exc_type.__name__, "value": scrub(str(exc)), "module": exc_type.__module__,
+                                  "mechanism": {"type": "excepthook", "handled": False},
+                                  "stacktrace": {"frames": frames}}]},
+    }
+
+
+def envelope(event):
+    import json
+    import time
+    body = json.dumps(event).encode("utf-8")
+    head = {"event_id": event["event_id"], "sent_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    return (json.dumps(head) + "\n" + json.dumps({"type": "event", "length": len(body)}) + "\n").encode("utf-8") + body + b"\n"
+
+
+def opted_out():
+    return "--no-crash-report" in sys.argv or any(os.environ.get(v) not in (None, "", "0")
+                                                   for v in ("DO_NOT_TRACK", "NO_CRASH_REPORT"))
+
+
+def send_report(event):
+    import urllib.request
+    key, rest = SENTRY_DSN[len("https://"):].split("@", 1)
+    host, project = rest.split("/", 1)
+    auth = "Sentry sentry_version=7, sentry_client=ds-wifi-assistant/%s, sentry_key=%s" % (VERSION, key)
+    req = urllib.request.Request("https://%s/api/%s/envelope/" % (host, project), data=envelope(event),
+                                 headers={"Content-Type": "application/x-sentry-envelope", "X-Sentry-Auth": auth,
+                                          "User-Agent": "ds-wifi-assistant/" + VERSION})
+    urllib.request.urlopen(req, timeout=4).read()
+
+
+def report_crash(exc_type, exc, tb):
+    try:
+        if len(_reported) >= 3 or opted_out():
+            return
+        if issubclass(exc_type, (KeyboardInterrupt, SystemExit, BrokenPipeError, EOFError)):
+            return  # the user stopping it, or a closed pipe: not a bug
+        if isinstance(exc, OSError) and getattr(exc, "errno", None) in (errno.EPIPE, errno.EIO):
+            return
+        _reported.append(1)
+        send_report(crash_event(exc_type, exc, tb))
+    except BaseException:
+        pass  # a report that can't be sent (offline, old TLS, anything) must never become a second failure
+
+
+def install_crash_reports():
+    if opted_out():
+        return
+    previous = sys.excepthook
+
+    def hook(exc_type, exc, tb):
+        previous(exc_type, exc, tb)
+        report_crash(exc_type, exc, tb)
+    sys.excepthook = hook
+    if hasattr(threading, "excepthook"):  # Python 3.8 and later
+        previous_thread = threading.excepthook
+
+        def thread_hook(args):
+            previous_thread(args)
+            report_crash(args.exc_type, args.exc_value, args.exc_traceback)
+        threading.excepthook = thread_hook
 
 
 def wep_key(key):
@@ -113,9 +222,11 @@ def main():
     p.add_argument("--dns", default=YAWFC_DNS, type=lambda v: str(ipaddress.IPv4Address(v)), help="DNS server devices get (default: YAWFC, %(default)s)")
     p.add_argument("--channel", type=int, default=6, choices=range(1, 12), metavar="1-11")
     p.add_argument("--selftest", action="store_true", help="run built-in checks and exit")
+    p.add_argument("--no-crash-report", action="store_true", help="never send a crash report (also: DO_NOT_TRACK=1)")
     p.add_argument("--gui", action="store_true", help="open the window (default when run without sudo on a desktop)")
     p.add_argument("--stop-on-eof", action="store_true", help=argparse.SUPPRESS)  # used by the window
     a = p.parse_args()
+    hide(a.ssid, a.key)
     if a.selftest:
         return selftest()
     if a.gui or (len(sys.argv) == 1 and os.geteuid() != 0
@@ -234,6 +345,7 @@ def gui():
     except (OSError, ValueError):
         cfg = {}
     cfg = {"ssid": "DS-Online", "key": random_key(), "dns": YAWFC_DNS, "channel": 6, **cfg}
+    hide(str(cfg["ssid"]), str(cfg["key"]))
 
     win = Gtk.Window(title="DS-WiFi-Assistant")
     win.set_default_size(480, 420)
@@ -299,6 +411,7 @@ def gui():
             status.set_text(str(e))
             return
         cfg.update(values, channel=channel.get_value_as_int())
+        hide(cfg["ssid"], cfg["key"])
         try:
             os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
             with open(cfg_path, "w") as f:
@@ -307,6 +420,8 @@ def gui():
             pass  # not saving settings isn't worth stopping for
         cmd = [sys.executable, "-u", os.path.abspath(__file__), "--stop-on-eof", "--ssid", cfg["ssid"],
                "--key", cfg["key"], "--dns", cfg["dns"], "--channel", str(cfg["channel"])]
+        if opted_out():
+            cmd.append("--no-crash-report")  # pkexec and sudo drop the environment, so say it on the command line
         if os.geteuid() != 0:
             cmd.insert(0, "pkexec")  # shows the desktop's password prompt
         try:
@@ -438,8 +553,25 @@ def selftest():
     assert tag_from_url(REPO + "/releases/tag/v1.2.0") == "v1.2.0"
     for bad in [REPO + "/releases", REPO + "/releases/tag/v1;rm", REPO + "/releases/tag/nightly"]:
         assert tag_from_url(bad) is None, bad
+    # crash reports: what leaves the computer has no secrets in it, and the envelope is well formed
+    import json
+    hide("sekret-key-1", "MyDSnet")
+    try:
+        raise ValueError("bad key sekret-key-1 on MyDSnet from 192.168.77.5 aa:bb:cc:dd:ee:ff in /home/bob/x.py")
+    except ValueError:
+        event = crash_event(*sys.exc_info())
+    text = json.dumps(event)
+    for leak in ("sekret-key-1", "MyDSnet", "192.168.77.5", "aa:bb:cc:dd:ee:ff", "bob"):
+        assert leak not in text, leak
+    value = event["exception"]["values"][0]
+    assert value["type"] == "ValueError" and event["release"] == "DS-WiFi-Assistant@" + VERSION
+    assert value["stacktrace"]["frames"][-1]["function"] == "selftest" and value["stacktrace"]["frames"][-1]["in_app"]
+    head, item, body = envelope(event).split(b"\n", 2)
+    assert json.loads(item.decode())["length"] == len(body) - 1 and json.loads(body.decode())["event_id"] == event["event_id"]
     print("selftest ok")
 
 
 if __name__ == "__main__":
+    if "--selftest" not in sys.argv:
+        install_crash_reports()
     main()

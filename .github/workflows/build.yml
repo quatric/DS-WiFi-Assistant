@@ -58,6 +58,7 @@ jobs:
         run: |
           ./mac/ds-wifi-assistant --selftest
           ./mac/DS-WiFi-Assistant.app/Contents/MacOS/DS-WiFi-Assistant --selftest
+          cc -std=gnu11 -Wall -Wextra -Imac mac/test_crashreport.c -o /tmp/test_crashreport && /tmp/test_crashreport
 
       - name: Versions match the tag (the update check compares against them)
         if: startsWith(github.ref, 'refs/tags/v')

@@ -1,6 +1,7 @@
 // DS-WiFi-Assistant window: runs the bundled ds-wifi-assistant tool with admin rights and shows its output.
 // Plain AppKit, so it runs on OS X 10.9 Mavericks and later.
 #import <Cocoa/Cocoa.h>
+#include "crashreport.h"
 
 // Each argument goes through AppleScript's `quoted form of`, so names with spaces or quotes are safe.
 static NSString *const kScript =
@@ -318,6 +319,7 @@ int main(int argc, const char **argv) {
       puts("selftest ok");
       return 0;
     }
+    crash_report_init();  // sends the note a crash left last time, and leaves one if this run crashes
     NSApplication *app = [NSApplication sharedApplication];
     app.activationPolicy = NSApplicationActivationPolicyRegular;
     NSMenu *bar = [[NSMenu alloc] init], *appMenu = [[NSMenu alloc] init], *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
