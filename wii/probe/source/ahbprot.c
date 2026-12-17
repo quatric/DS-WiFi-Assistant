@@ -29,17 +29,17 @@ SOFTWARE.
 // libogc file (from github.com/Aeplet/IOS, unchanged apart from this note)
 #include <ogc/ipc.h>
 
-#define AHBPROT_DISABLED			(*(vu32*)0xcd800064 == 0xFFFFFFFF)
+#define AHBPROT_DISABLED (*(vu32 *)0xcd800064 == 0xFFFFFFFF)
 
 static const u32 stage0[] = {
-    0x4903468D,	/* ldr r1, =0x10100000; mov sp, r1; */
-    0x49034788,	/* ldr r1, =entrypoint; blx r1; */
+    0x4903468D, /* ldr r1, =0x10100000; mov sp, r1; */
+    0x49034788, /* ldr r1, =entrypoint; blx r1; */
     /* Overwrite reserved handler to loop infinitely */
     0x49036209, /* ldr r1, =0xFFFF0014; str r1, [r1, #0x20]; */
-    0x47080000,	/* bx r1 */
-    0x10100000,	/* temporary stack */
+    0x47080000, /* bx r1 */
+    0x10100000, /* temporary stack */
     0x00000000, /* entrypoint */
-    0xFFFF0014,	/* reserved handler */
+    0xFFFF0014, /* reserved handler */
 };
 
 static const u32 stage1[] = {
@@ -51,7 +51,8 @@ static const u32 stage1[] = {
     0xE12FFF1E, // bx  lr
 };
 
-// Run the /dev/sha (Starlet ACE) exploit here to disable AHBPROT. This must be done this way because only Starlet can access the AHBPROT register.
+// Run the /dev/sha (Starlet ACE) exploit here to disable AHBPROT. This must be done this way because only Starlet can
+// access the AHBPROT register.
 bool disable_ahbprot()
 {
     if (AHBPROT_DISABLED) {
@@ -60,31 +61,27 @@ bool disable_ahbprot()
 
     u32 *const mem1 = (u32 *)0x80000000;
 
-    __attribute__((__aligned__(32)))
-    ioctlv vectors[3] = {
-        [1] = {
-            .data = (void *)0xFFFE0028,
-            .len  = 0,
-        },
+    __attribute__((__aligned__(32))) ioctlv vectors[3] = {[1] =
+                                                              {
+                                                                  .data = (void *)0xFFFE0028,
+                                                                  .len = 0,
+                                                              },
 
-        [2] = {
-            .data = mem1,
-            .len  = 0x20,
-        }
-    };
+                                                          [2] = {
+                                                              .data = mem1,
+                                                              .len = 0x20,
+                                                          }};
 
     memcpy(mem1, stage0, sizeof(stage0));
     mem1[5] = (((u32)stage1) & ~0xC0000000);
 
     int ret = IOS_Ioctlv(0x10001, 0, 1, 2, vectors);
-    if (ret < 0)
-        return false;
+    if (ret < 0) return false;
 
     int tries = 1000;
     while (!AHBPROT_DISABLED) {
         usleep(1000);
-        if (!tries--)
-            return false;
+        if (!tries--) return false;
     }
 
     return true;
