@@ -16,7 +16,11 @@
 
 #define CHANNEL 1
 
-static u32 buttons(void) { INPUT_Update(); return INPUT_ButtonsDown(); }
+static u32 buttons(void)
+{
+    INPUT_Update();
+    return INPUT_ButtonsDown();
+}
 
 static void at(int row, const char *fmt, ...)
 {
@@ -25,7 +29,7 @@ static void at(int row, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    printf("\x1b[%d;0H%-70s", row, line);  /* padded, so a shorter line covers a longer one */
+    printf("\x1b[%d;0H%-70s", row, line); /* padded, so a shorter line covers a longer one */
 }
 
 /* The Wii's chosen connection in config.dat (3 slots of 2332 bytes after an 8-byte header; flags byte
@@ -41,7 +45,10 @@ static int uses_wifi(void)
         if (ISFS_Read(fd, cfg, 7004) == 7004)
             for (int i = 0; i < 3; i++) {
                 u8 f = cfg[8 + i * 2332];
-                if (f & 0x80) { r = !(f & 1); break; }
+                if (f & 0x80) {
+                    r = !(f & 1);
+                    break;
+                }
             }
         ISFS_Close(fd);
     }
@@ -52,7 +59,8 @@ static int uses_wifi(void)
 static void wait_home(void)
 {
     at(26, "Press HOME to return to the Homebrew Channel.");
-    while (!(buttons() & (WPAD_BUTTON_HOME | WPAD_CLASSIC_BUTTON_HOME))) VIDEO_WaitVSync();
+    while (!(buttons() & (WPAD_BUTTON_HOME | WPAD_CLASSIC_BUTTON_HOME)))
+        VIDEO_WaitVSync();
 }
 
 int main(int argc, char **argv)
@@ -72,9 +80,8 @@ int main(int argc, char **argv)
 
     printf("\x1b[2J\x1b[2;0HDS-WiFi-Assistant for Wii %s\n\n", APP_VERSION);
     WIIUPDATE_SetAppPath(argc > 0 ? argv[0] : NULL);
-    WIIUPDATE_SetAssetName("Wii");  /* the release also carries the Mac and Linux versions */
-    if (WIIUPDATE_CheckConsole("quatric", "DS-WiFi-Assistant", APP_VERSION, buttons) == WIIUPDATE_UPDATED)
-        return 0;
+    WIIUPDATE_SetAssetName("Wii"); /* the release also carries the Mac and Linux versions */
+    if (WIIUPDATE_CheckConsole("quatric", "DS-WiFi-Assistant", APP_VERSION, buttons) == WIIUPDATE_UPDATED) return 0;
 
     printf("\x1b[2J");
     at(2, "DS-WiFi-Assistant for Wii %s", APP_VERSION);
@@ -102,7 +109,10 @@ int main(int argc, char **argv)
 
     /* The wireless chip has to be free for WD; NCD gives it up while this runs. */
     int lock = -1;
-    for (int i = 0; i < 6 && lock < 0; i++) { lock = NCD_LockWirelessDriver(); if (lock < 0) usleep(100000); }
+    for (int i = 0; i < 6 && lock < 0; i++) {
+        lock = NCD_LockWirelessDriver();
+        if (lock < 0) usleep(100000);
+    }
     if (net_start(CHANNEL) < 0) {
         at(6, "The Wii's Wi-Fi couldn't start the network for the DS.");
         if (lock >= 0) NCD_UnlockWirelessDriver(lock);
@@ -124,10 +134,10 @@ int main(int argc, char **argv)
     for (;;) {
         u32 b = buttons();
         if (b & (WPAD_BUTTON_HOME | WPAD_CLASSIC_BUTTON_HOME)) break;
-        const char *st = net_st.online ? "Status: your DS is online" :
-                         net_st.addressed ? "Status: your DS is connected, going online..." :
-                         net_st.joined ? "Status: your DS joined, getting an address..." :
-                         "Status: waiting for your DS...";
+        const char *st = net_st.online      ? "Status: your DS is online"
+                         : net_st.addressed ? "Status: your DS is connected, going online..."
+                         : net_st.joined    ? "Status: your DS joined, getting an address..."
+                                            : "Status: waiting for your DS...";
         at(20, "%s", st);
         VIDEO_WaitVSync();
     }
