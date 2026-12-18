@@ -63,6 +63,9 @@ static void wait_home(void)
         VIDEO_WaitVSync();
 }
 
+/* Crash reports go here, only if the user presses A after a crash */
+#define CRASH_DSN "https://53965e09c55e2355f127b74e4671a95c@o107347.ingest.us.sentry.io/4512624645963776"
+
 int main(int argc, char **argv)
 {
     VIDEO_Init();
@@ -80,6 +83,9 @@ int main(int argc, char **argv)
 
     printf("\x1b[2J\x1b[2;0HDS-WiFi-Assistant for Wii %s\n\n", APP_VERSION);
     WIIUPDATE_SetAppPath(argc > 0 ? argv[0] : NULL);
+    /* after a crash, ask whether to send the report; nothing is sent unless A is pressed */
+    WIIUPDATE_CrashInit("DS-WiFi-Assistant", APP_VERSION, CRASH_DSN, NULL);
+    WIIUPDATE_CrashConsole(buttons);
     WIIUPDATE_SetAssetName("Wii"); /* the release also carries the Mac and Linux versions */
     if (WIIUPDATE_CheckConsole("quatric", "DS-WiFi-Assistant", APP_VERSION, buttons) == WIIUPDATE_UPDATED) return 0;
 
