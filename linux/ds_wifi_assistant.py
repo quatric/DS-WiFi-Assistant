@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 VERSION = "1.1.2"  # keep in step with mac/build.sh; CI checks both against the release tag
 REPO = "https://github.com/quatric/DS-WiFi-Assistant"
@@ -206,6 +207,7 @@ def dnsmasq_conf(iface, dns):
         [
             "interface=" + iface,
             "bind-interfaces",
+            "port=0",  # DHCP only (devices get their DNS from option 6), so a system dnsmasq/resolver on port 53 can't clash
             "dhcp-range=%s.10,%s.100,12h" % (SUBNET, SUBNET),
             "dhcp-option=6," + dns,
             "",
@@ -312,6 +314,7 @@ def main():
         ["-t", "nat", "POSTROUTING", "-o", upstream, "-j", "MASQUERADE"],
         ["FORWARD", "-i", iface, "-o", upstream, "-j", "ACCEPT"],
         ["FORWARD", "-i", upstream, "-o", iface, "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
+        ["INPUT", "-i", iface, "-p", "udp", "--dport", "67", "-j", "ACCEPT"],  # DHCP; ufw/firewalld drop it otherwise
     ]
 
     def iptables(action, rule):
@@ -335,9 +338,16 @@ def main():
         with open("/proc/sys/net/ipv4/ip_forward", "w") as f:
             f.write("1")
         for rule in nat:
-            iptables("-A", rule)
+            iptables("-I", rule)  # insert at the top: appended rules land behind ufw's and Docker's default DROP
 
-        procs.append(subprocess.Popen(["dnsmasq", "-k", "-C", os.path.join(tmp, "dnsmasq.conf")]))
+        dnsmasq = subprocess.Popen(["dnsmasq", "-k", "-C", os.path.join(tmp, "dnsmasq.conf")])
+        procs.append(dnsmasq)
+        time.sleep(0.7)
+        if dnsmasq.poll() is not None:
+            raise RuntimeError(
+                "dnsmasq (the DHCP server) exited right away, so devices couldn't get an address. "
+                "See its message above; another DHCP server on this computer may be in the way."
+            )
         print("\nStarting hotspot '%s' on %s, sharing internet from %s..." % (ssid, iface, upstream))
         print("On the DS: Nintendo WFC Settings > Connection > Search for an Access Point > %s > key: %s" % (ssid, key))
         print("Press Ctrl+C to stop.\n")
@@ -359,6 +369,8 @@ def main():
             )
     except KeyboardInterrupt:
         pass
+    except RuntimeError as e:
+        print("\n%s" % e)
     except subprocess.CalledProcessError as e:
         print("Command failed: %s\n%s" % (" ".join(e.cmd), e.output))
     finally:
@@ -643,7 +655,7 @@ def selftest():
     assert 'wep_key0="abcde"' in conf and "wpa=0" in conf and "channel=6" in conf
     dconf = dnsmasq_conf("wlan1", YAWFC_DNS)
     assert "dhcp-range=192.168.77.10" in dconf and "dhcp-option=6,95.217.72.119" in dconf
-    assert "wmm_enabled=0" in conf
+    assert "wmm_enabled=0" in conf and "port=0" in dconf
     assert version_tuple("v1.0.10") > version_tuple("1.0.9") and version_tuple("latest") is None
     assert tag_from_url(REPO + "/releases/tag/v1.2.0") == "v1.2.0"
     for bad in [REPO + "/releases", REPO + "/releases/tag/v1;rm", REPO + "/releases/tag/nightly"]:
