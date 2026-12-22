@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 
-VERSION = "1.1.2"  # keep in step with mac/build.sh; CI checks both against the release tag
+VERSION = "1.2.0"  # keep in step with mac/build.sh; CI checks both against the release tag
 REPO = "https://github.com/quatric/DS-WiFi-Assistant"
 SUBNET = "192.168.77"
 YAWFC_DNS = "95.217.72.119"  # YAWFC: points DS online games at working servers
