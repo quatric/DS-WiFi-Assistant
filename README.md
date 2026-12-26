@@ -118,3 +118,7 @@ sudo /Applications/DS-WiFi-Assistant.app/Contents/Resources/ds-wifi-assistant --
   Wi-Fi radios, starts the WEP hotspot, joins it as a pretend DS, and checks DHCP, YAWFC DNS, internet and cleanup, for both
   the terminal version and the window (it clicks the buttons on a virtual screen).
   Needs QEMU (`brew install qemu`) on an Apple Silicon Mac; downloads Debian (433 MB) the first time.
+
+---
+
+More open-source projects from [quatric software](https://quatricsoftware.com/).
