@@ -2,6 +2,7 @@
 """Draws the Homebrew Channel icon (128x48): the app's DS logo (mac/icon.png), a divider and the
 name in Rodin NTLG Bold, on a transparent ground.
 Usage: python3 make_icon.py out.png [font.otf]"""
+
 import os
 import sys
 
