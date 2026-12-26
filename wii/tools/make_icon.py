@@ -1,29 +1,17 @@
 #!/usr/bin/env python3
-"""Draws the Homebrew Channel icon (128x48) in the style of Mini vMac for Wii's: the app's DS logo
-(mac/icon.png, doubled) on a lavender tile, the name beside it in Rodin NTLG Pro.
+"""Draws the Homebrew Channel icon (128x48): the app's DS logo (mac/icon.png), a divider and the
+name in Rodin NTLG Bold, on a transparent ground.
 Usage: python3 make_icon.py out.png [font.otf]"""
-
-import os, sys
-from PIL import Image, ImageDraw, ImageFont
+import os
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LOGO = os.path.join(HERE, "..", "..", "mac", "icon.png")
-FONT = os.path.expanduser("~/Library/Fonts.old/FOT-RodinNTLGPro-DB.otf")
-TILE = (205, 205, 238, 255)  # Mini vMac's
+if len(sys.argv) > 2:
+    os.environ["BANNER_FONT"] = sys.argv[2]
+sys.dont_write_bytecode = True
+from PIL import Image
 
+from lockup import lockup, trim
 
-def main(out, font_path=FONT):
-    im = Image.new("RGBA", (128, 48), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.rectangle((2, 2, 45, 45), fill=TILE)
-    logo = Image.open(LOGO).convert("RGBA").resize((32, 32), Image.NEAREST)
-    im.alpha_composite(logo, (8, 8))
-    font = ImageFont.truetype(font_path, 15)
-    for text, top in (("DS-WiFi", 11), ("Assistant", 28)):
-        x0, y0, x1, y1 = d.textbbox((0, 0), text, font=font)
-        d.text((50 - x0, top - y0), text, font=font, fill=(0, 0, 0, 255))
-    im.save(out)
-
-
-if __name__ == "__main__":
-    main(*sys.argv[1:])
+art = trim(Image.open(os.path.join(HERE, "..", "..", "mac", "icon.png")))
+lockup(128, 48, art, ("DS-WiFi", "Assistant"), pixel=True).save(sys.argv[1])
